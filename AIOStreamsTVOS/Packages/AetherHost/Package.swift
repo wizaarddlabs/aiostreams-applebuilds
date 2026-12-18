@@ -6,8 +6,9 @@ import PackageDescription
  * AetherEngine, for the app to link, pinned to one commit: the engine ships
  * its FFmpeg build with it, and the app is tested against one.
  *
- * The commit is the app's fork's `main` (mickey2266/AetherEngine, 54b82725): upstream's 7.84.0 (da31ca6a)
- * merged into the fork's commits below. 7.84.0 adds the experimental bitstream passthrough to the receiver
+ * The commit is the app's fork's `main` (mickey2266/AetherEngine, 7cc2e016): upstream's main after 7.84.0
+ * (7be36756: TrueHD's eight-channel transport through Remote IO, DTS-HD dropping to its core per frame, AE#1302)
+ * merged into the fork's 7.84.0 (54b82725), itself upstream's 7.84.0 (da31ca6a) merged into the fork's commits below. 7.84.0 adds the experimental bitstream passthrough to the receiver
  * (`LoadOptions.audioBitstreamPassthrough`, the page's (Experimental) Bitstream passthrough switch; FFmpegBuild
  * 4.2.0 for its spdif muxer) and gapless audio-only preloading (AE#1288), which the app doesn't use.
  * Before it, the fork's `main` (efe29cc2) was:
@@ -65,7 +66,7 @@ let package = Package(
         .library(name: "AetherHost", targets: ["AetherHost"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "54b827256c138f7fb53dbe089ffafc93aaab9327",
+        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "7cc2e016bc70f6d7eaa33672808c09d52c5fc609",
                  traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionFelCurves"]),
     ],
     targets: [

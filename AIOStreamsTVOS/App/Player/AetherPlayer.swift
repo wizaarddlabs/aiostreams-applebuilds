@@ -662,13 +662,13 @@ final class AetherPlayer {
         // a box and would move the TV's receiver onto a format change for it. Only with Audio channels on Automatic,
         // as Object audio: a channel limit is shaping, which decodes anyway.
         options.audioBitstreamPassthrough = asksPassthrough(request)
-        // The engine's lossless option (`audioBitstreamPassthroughLossless`: TrueHD as Dolby MAT over eight channels at
-        // 192 kHz, DTS-HD whole) stays off, so TrueHD decodes as before and DTS-HD goes as its core. Tried on a Samsung
-        // soundbar on the Apple TV's own HDMI: the eight channels reached it as "Multichannel PCM" with no sound, and
-        // DTS-HD as its core anyway. tvOS's audio server runs the sample-buffer renderer's queue through its mixer
-        // and a time-stretcher at rate 1, which a player writing the same eight channels through Remote IO avoids.
-        // A Denon receiver on the Apple TV's own HDMI showed the same for TrueHD (AetherEngine#1302), and two Sonos
-        // soundbars behind a TV stayed silent on DTS-HD bursts.
+        // TEST: the engine's lossless option, back on with the engine's Remote IO path (AE#1302): TrueHD goes whole in
+        // Dolby MAT frames over eight channels at 192 kHz, played from Remote IO in step with the muted renderer, as
+        // the renderer's own queue ran it through tvOS's time-stretcher and a Samsung soundbar on the Apple TV's own
+        // HDMI got "Multichannel PCM" with no sound. DTS-HD goes whole as type IV over two channels, now dropping to its
+        // core only for a frame that does not fit. Behind a TV it was never seen to work; tvOS granting fewer than
+        // eight channels decodes TrueHD as before.
+        options.audioBitstreamPassthroughLossless = options.audioBitstreamPassthrough
         options.audioShaping = shaping
         options.audioDelaySeconds = settings.audioDelayMs / 1000
         // The page's Anime upscaling for anime, and its Upscale other video (patches/web/0033) for the rest:
@@ -2913,7 +2913,7 @@ final class AetherPlayer {
     var bitstreaming: Bool {
         guard engine.audioDelivery == .streamCopy else { return false }
         let codec = activeAudio?.codec.lowercased() ?? ""
-        return ["ac3", "eac3"].contains(codec) || (loadedPassthrough && ["dca", "dts"].contains(codec))
+        return ["ac3", "eac3"].contains(codec) || (loadedPassthrough && ["dca", "dts", "truehd"].contains(codec))
     }
 
     private func reportPassthrough() {
