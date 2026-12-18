@@ -287,7 +287,8 @@ enum AudioOutput {
 enum EngineLogBook {
     private static let lock = NSLock()
     private static var audio: [String] = []
-    private static let kept = 20
+    /// 60 while the Remote IO diagnostics run (AE#1302): 15 debug lines a load, plus its start and stop.
+    private static let kept = 60
     /// `passthrough` keeps the engine's `[Passthrough]` lines (the MAT detour, the eight-channel check, `output ready`
     /// with the rate and channels it got), which name no other word here; `remoteioburst` the engine's Remote IO path for
     /// TrueHD's eight channels (`[RemoteIOBurst] AE#1302 started: … hardware 8 ch 192000 Hz`, resyncs, a loss).
