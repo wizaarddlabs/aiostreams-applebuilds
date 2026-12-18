@@ -6,8 +6,8 @@ import PackageDescription
  * AetherEngine, for the app to link, pinned to one commit: the engine ships
  * its FFmpeg build with it, and the app is tested against one.
  *
- * TEST: the fork's `feat/bitstream-passthrough` (a57f37f2): its `main` (7cc2e016) plus diagnostics on the Remote IO
- * burst output, zeros to the renderer while Remote IO plays the bursts, and DTS-HD as eight-channel HBR (AE#1302).
+ * TEST: the fork's `feat/bitstream-passthrough` (935f1232): its `main` (7cc2e016) plus diagnostics on the Remote IO
+ * burst output, zeros to the renderer while Remote IO plays the bursts, DTS-HD as eight-channel HBR, and the default session mode while Remote IO plays (AE#1302).
  *
  * The fork's `main` (mickey2266/AetherEngine, 7cc2e016) is upstream's main after 7.84.0
  * (7be36756: TrueHD's eight-channel transport through Remote IO, DTS-HD dropping to its core per frame, AE#1302)
@@ -69,7 +69,7 @@ let package = Package(
         .library(name: "AetherHost", targets: ["AetherHost"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "a57f37f2b34795f9e60e94c90f34d707a6d68941",
+        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "935f123215f441ce42a3fbd6097d0ef863c0b7c6",
                  traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionFelCurves"]),
     ],
     targets: [
