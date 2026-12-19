@@ -6,10 +6,10 @@ import PackageDescription
  * AetherEngine, for the app to link, pinned to one commit: the engine ships
  * its FFmpeg build with it, and the app is tested against one.
  *
- * TEST: the fork's `feat/clean-lossless` (350c43e1): the changes with no downside (DTS-HD as eight-channel HBR,
+ * TEST: the fork's `feat/clean-lossless` (85c6801b): the changes with no downside (DTS-HD as eight-channel HBR,
  * nothing to the renderer for eight-channel bursts, no MAT detour, no channel preference and the default mode)
- * and one Remote IO restart 200 ms in, 100 ms stopped, which moves the HDMI output off the time-sync clock
- * onto the HDMI device's own, as Zappy's restart does (AE#1302).
+ * and Zappy's timing for the HDMI clock: 192 kHz asked for at Remote IO's start, one restart 60 ms in with
+ * 30 ms stopped, which should move the HDMI output off the time-sync clock (AE#1302).
  *
  * The commit is the app's fork's `main` (mickey2266/AetherEngine, 54b82725): upstream's 7.84.0 (da31ca6a)
  * merged into the fork's commits below. 7.84.0 adds the experimental bitstream passthrough to the receiver
@@ -70,7 +70,7 @@ let package = Package(
         .library(name: "AetherHost", targets: ["AetherHost"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "350c43e1f8983fe13e8999af0f686c92c2a60f36",
+        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "85c6801b49a4fa604e6b4fefb53307c6a4ddb8ab",
                  traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionFelCurves"]),
     ],
     targets: [
