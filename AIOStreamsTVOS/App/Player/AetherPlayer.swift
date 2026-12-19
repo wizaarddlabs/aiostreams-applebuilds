@@ -302,10 +302,6 @@ final class AetherPlayer {
     }
 
     init(view: AetherPlayerView, subtitles: SubtitleOverlay) throws {
-        // TEST (AE#1302): every passthrough transport goes out through the engine's Remote IO output, Dolby
-        // Digital (Plus) and DTS included, to see whether Remote IO keeps bursts intact on this setup. The engine
-        // reads it when a session's first burst arrives.
-        setenv("AETHER_BITSTREAM_REMOTEIO", "1", 1)
         EngineLogBook.install()
         engine = try AetherEngine()
         self.view = view

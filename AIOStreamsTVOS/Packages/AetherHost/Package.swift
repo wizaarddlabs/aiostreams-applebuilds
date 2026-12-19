@@ -6,8 +6,9 @@ import PackageDescription
  * AetherEngine, for the app to link, pinned to one commit: the engine ships
  * its FFmpeg build with it, and the app is tested against one.
  *
- * TEST: the fork's `feat/bitstream-passthrough` (f11089ee): its `main` (7cc2e016) plus diagnostics on the Remote IO
- * burst output, zeros to the renderer while Remote IO plays the bursts, DTS-HD as eight-channel HBR, the default session mode while Remote IO plays, the renderer off the synchronizer for 8-channel bursts, no MAT detour before them, no channel preference for them, the HDMI channel layout declared on Remote IO, no 8-channel bursts to the renderer, and a hold through display mode switches (AE#1302).
+ * TEST: the fork's `feat/lossless-passthrough` (aaca8c06): its `main` (7cc2e016) plus diagnostics on the
+ * Remote IO burst output, DTS-HD as eight-channel HBR, and zeros instead of eight-channel bursts to the
+ * renderer from the first buffer (AE#1302).
  *
  * The fork's `main` (mickey2266/AetherEngine, 7cc2e016) is upstream's main after 7.84.0
  * (7be36756: TrueHD's eight-channel transport through Remote IO, DTS-HD dropping to its core per frame, AE#1302)
@@ -69,7 +70,7 @@ let package = Package(
         .library(name: "AetherHost", targets: ["AetherHost"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "f11089eed605c9b843f36c2e0fb84824219c4ffe",
+        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "aaca8c06af0ac109b3a1749281dd65c856819871",
                  traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionFelCurves"]),
     ],
     targets: [
