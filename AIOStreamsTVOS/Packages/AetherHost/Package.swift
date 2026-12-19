@@ -6,10 +6,10 @@ import PackageDescription
  * AetherEngine, for the app to link, pinned to one commit: the engine ships
  * its FFmpeg build with it, and the app is tested against one.
  *
- * TEST: the fork's `feat/lossless-passthrough` (50554d6b): its `main` (7cc2e016) with upstream's main after
+ * TEST: the fork's `feat/lossless-passthrough` (43028e7a): its `main` (7cc2e016) with upstream's main after
  * it merged in (Remote IO logs its cycles and a resync waits for the next burst preamble, 199abdf2), DTS-HD
  * as eight-channel HBR, zeros instead of eight-channel bursts to the renderer from the first buffer, and no
- * MAT detour before eight-channel transports
+ * MAT detour, no channel preference and the default session mode for eight-channel transports
  * (AE#1302).
  *
  * The fork's `main` (mickey2266/AetherEngine, 7cc2e016) is upstream's main after 7.84.0
@@ -72,7 +72,7 @@ let package = Package(
         .library(name: "AetherHost", targets: ["AetherHost"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "50554d6b9dd480c34884d3e4d913e52509c16ea2",
+        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "43028e7a019d037d8f686bbf71ef29673a9c8f25",
                  traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionFelCurves"]),
     ],
     targets: [
