@@ -287,11 +287,13 @@ enum AudioOutput {
 enum EngineLogBook {
     private static let lock = NSLock()
     private static var audio: [String] = []
-    private static let kept = 20
+    /// 60 while the Remote IO diagnostics run (AE#1302): 15 debug lines a load, plus its start and stop.
+    private static let kept = 60
     /// `passthrough` keeps the engine's `[Passthrough]` lines (the MAT detour, the eight-channel check, `output ready`
-    /// with the rate and channels it got), which name no other word here.
+    /// with the rate and channels it got), which name no other word here; `remoteioburst` the engine's Remote IO path for
+    /// TrueHD's eight channels (`[RemoteIOBurst] AE#1302 started: … hardware 8 ch 192000 Hz`, resyncs, a loss).
     private static let audioWords = ["atmos", "eac3", "e-ac-3", "joc", "truehd", "audio", "mat ", "apac", "bridge", "spatial",
-                                     "passthrough"]
+                                     "passthrough", "remoteioburst"]
     /// DTS, the audio format (`dts`, `dts-hd`, `dts:x`), but not a packet's decode time (`dts: 48247200`,
     /// `dts=41040000`): FFmpeg's muxer warnings, one a second on some channels, filled the audio and
     /// loading lines with it, and pushed the player's out.

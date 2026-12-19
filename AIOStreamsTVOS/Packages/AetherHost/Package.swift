@@ -6,6 +6,10 @@ import PackageDescription
  * AetherEngine, for the app to link, pinned to one commit: the engine ships
  * its FFmpeg build with it, and the app is tested against one.
  *
+ * TEST: the fork's `feat/clean-lossless` (082ecb5f): its `main` (7cc2e016) with upstream's main after it
+ * merged in (Remote IO logs its cycles and a resync waits for the next burst preamble, 199abdf2), plus only
+ * DTS-HD as eight-channel HBR, so both lossless formats take the Remote IO path as upstream has it (AE#1302).
+ *
  * The commit is the app's fork's `main` (mickey2266/AetherEngine, 54b82725): upstream's 7.84.0 (da31ca6a)
  * merged into the fork's commits below. 7.84.0 adds the experimental bitstream passthrough to the receiver
  * (`LoadOptions.audioBitstreamPassthrough`, the page's (Experimental) Bitstream passthrough switch; FFmpegBuild
@@ -65,7 +69,7 @@ let package = Package(
         .library(name: "AetherHost", targets: ["AetherHost"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "54b827256c138f7fb53dbe089ffafc93aaab9327",
+        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "082ecb5f8c3c566a1ae8a623c91de1bb95bb65b4",
                  traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionFelCurves"]),
     ],
     targets: [
