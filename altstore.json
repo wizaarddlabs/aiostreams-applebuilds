@@ -23,13 +23,21 @@
       ],
       "versions": [
         {
+          "version": "1.5.8",
+          "date": "2026-12-23T14:32:05Z",
+          "localizedDescription": "AIOStreams 1.5.8\r\n\r\nAdds a full-screen Top Shelf carousel and your own subtitle fonts to Apple TV, improves lossless passthrough, and updates the web app and the playback engine (AetherEngine) to their latest versions.\r\n\r\nApple TV\r\n- Top Shelf carousel: shows Continue Watching and Next Up full screen on your Home Screen, each with its artwork and logo. Play picks up where you left off, and More Info opens the title's page. Turn it on in Settings › Browsing › Home screen › Top Shelf. Thanks to @arenskrieger!\r\n- Dolby Vision with passthrough: Dolby Vision videos now keep Dolby Vision when their audio is passed through, instead of falling back to HDR10.\r\n- More reliable passthrough: fixes TrueHD dropouts in loud scenes on some soundbars, and Play/Pause now resumes a paused video. If the Apple TV's audio system crashes, the video keeps playing with decoded audio.\r\n- Your own subtitle font: add a .ttf or .otf font from a link in Settings › Subtitles › Font from a link.\r\n- Binaural for headphones: hear 5.1, 7.1 and Atmos around you on Bluetooth headphones. Headphones using Apple's Spatial Audio keep it.\r\n- App log: Settings › tvOS app can now open the full log on your phone, and send a problem report if your server accepts them.\r\n\r\niPhone & iPad\r\n- More upscaling: new switches for other movies and shows, and for live channels. Anime upscaling now applies only to anime.\r\n- Better binaural audio: it now applies only to headphones, so speakers and AirPlay sound as they should.\r\n- Clock format: the app follows a change to the 24-Hour Time setting without being closed first.\r\n\r\nBoth apps\r\n- Update notices: turn off the new version notice in Settings › iOS app or Settings › tvOS app.\r\n- Problem reports stay on your server: they're no longer forwarded to the AIOStreams developer.\r\n- Smoother live TV: channels that send video in bursts no longer keep stalling.",
+          "downloadURL": "https://github.com/wizaarddlabs/aiostreams-applebuilds/releases/download/v1.5.8/AIOStreams.ipa",
+          "size": 25546408,
+          "minOSVersion": "17.4",
+          "sha256": "26495bc3176fb83d08146ae664e443e86bcc0ae81d0cfad1346a617ad54d597d"
+        },
+        {
           "version": "1.5.7",
           "date": "2026-12-21T13:10:23Z",
           "localizedDescription": "AIOStreams 1.5.7\r\n\r\nUpdates the playback engine (AetherEngine) to its upcoming 7.85.0, keeping Mickey's streaming and audio improvements.\r\n\r\niPhone, iPad & Apple TV\r\n- Correct 7.1 surround: side and rear speakers are no longer swapped when 7.1 audio is decoded in software.\r\n- Better recovery: a video that fails before it starts showing now recovers at the right position instead of starting over.\r\n- Seeking after the end: seeking once a video has finished now works again.\r\n- Accurate colours: SDR video played by the software player keeps its correct colours.",
           "downloadURL": "https://github.com/wizaarddlabs/aiostreams-applebuilds/releases/download/v1.5.7/AIOStreams.ipa",
           "size": 25399566,
-          "minOSVersion": "17.4",
-          "sha256": "a5bebf55d3b2c47bce0281cb6da286bf4a3687b61aeebb73efc8f5e59106e6c8"
+          "minOSVersion": "17.4"
         },
         {
           "version": "1.5.6",
