@@ -9,8 +9,10 @@ import PackageDescription
  * A new pin also goes to the iOS packages (Packages/AetherEngineFeatures, Packages/AetherEngineHeights) and to
  * both apps' licence links, which name the commit (AppSupport.swift here, AIOStreams/Sources/Support.swift).
  *
- * The commit is the app's fork's `main` (mickey2266/AetherEngine, 89cda4a4): upstream's main (b6c9c1bb, unreleased)
- * merged into the fork's commits. Since the last pin, an MKV without Cues resumes and seeks by its clusters' timestamps
+ * The commit is the fork's branch `claude/merge-upstream-7.86.0` (mickey2266/AetherEngine, 5f7d757e): upstream's 7.86.0
+ * merged into the fork's `main` (89cda4a4). It adds prewarming at a resume point, one Picture in Picture window across
+ * items, and Dolby Vision on the software host; the fork's 32 MB forward-seek read stays. Before it, the fork's `main`
+ * (89cda4a4) was upstream's main (b6c9c1bb, unreleased) merged into the fork's commits. In it, an MKV without Cues resumes and seeks by its clusters' timestamps
  * rather than reading the file up to the target (AE#1320), and Fill or a zoom keeps the line-art scaler on an upscaled
  * title. `LoadOptions.upscaleYieldsToAtmos`, off, is new and the app doesn't use it. Before it, the fork's `main`
  * (53112c2d) was upstream's main (d387daa7, unreleased) merged into the fork's commits. In it, a Dolby Vision title that plays on the software player, as one
@@ -105,7 +107,7 @@ let package = Package(
         .library(name: "AetherHost", targets: ["AetherHost"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "89cda4a4600edb7651880106ff609b643931f63e",
+        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "5f7d757e50bd7e91f8dcad2b61930c4d3f451db7",
                  traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionFelCurves", "BitstreamMediaClock"]),
     ],
     targets: [
