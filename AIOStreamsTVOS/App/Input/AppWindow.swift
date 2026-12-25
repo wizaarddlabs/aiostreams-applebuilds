@@ -1,44 +1,41 @@
 import UIKit
 
-/// Takes the Siri Remote while nothing the app shows over the page needs it.
-protocol RemoteReceiver: AnyObject {
-    var takesRemote: Bool { get }
-    func remotePress(_ press: UIPress)
-    func remoteTouches(_ touches: Set<UITouch>)
-    /// The press began while the page had the remote, so the rest of it is the page's too.
-    func ownsPress(_ press: UIPress) -> Bool
+/// Sees the remote's presses before tvOS routes them (`AppWindow`).
+@MainActor
+protocol PressWatcher: AnyObject {
+    /// Every press, as it comes, whoever it then goes to.
+    func noticed(_ press: UIPress)
+    /// Whether the app takes the press instead of tvOS, as Menu over the Search page's keys.
+    func claims(_ press: UIPress) -> Bool
+    /// Whether the press is an arrow the page takes from the app (`RemoteInput`), and tvOS's focus never hears.
+    func steers(_ press: UIPress) -> Bool
+    /// The same for the clickpad's touches, a swipe's arrows.
+    func steers(_ touches: Set<UITouch>) -> Bool
 }
 
 /**
- * Hands the remote's presses and touch-surface swipes to the page's handler
- * before UIKit does. WebKit's content view is first responder, so it would
- * otherwise take them itself. As the working aiostreams-tvos project's AIOWindow.
+ * The app's window. While the Search page's keys have the remote (`SearchScreen`), its presses go to tvOS's
+ * keyboard, not past the renderer's view to MainViewController, so the window notices them first: those off
+ * the keys' edges, to the results or the page's navigation (`noticed`), and Menu, which goes to the page as Back rather than to
+ * the keyboard (`claims`). While the page has the remote, its arrows and swipes stop here too, for the app's own
+ * handling of them (`steers`).
  */
 final class AppWindow: UIWindow {
-    weak var remote: RemoteReceiver?
+    weak var presses: PressWatcher?
 
     override func sendEvent(_ event: UIEvent) {
-        guard let remote else { return super.sendEvent(event) }
-        if event.type == .presses, let presses = (event as? UIPressesEvent)?.allPresses {
-            if remote.takesRemote {
-                for press in presses { remote.remotePress(press) }
-                return
+        if let watcher = presses, event.type == .presses, let all = (event as? UIPressesEvent)?.allPresses {
+            for press in all { watcher.noticed(press) }
+            // Each asked for every press, as both act on it.
+            let taken = all.filter { press in
+                let claimed = watcher.claims(press), steered = watcher.steers(press)
+                return claimed || steered
             }
-            // Something opened over the page while a press was down (Up opening the search
-            // keyboard): the rest of that press goes where it began, not to the screen on top.
-            // A new press always goes to the screen on top.
-            let carried = presses.filter { $0.phase != .began && remote.ownsPress($0) }
-            for press in carried { remote.remotePress(press) }
-            if !carried.isEmpty, carried.count == presses.count { return }
-            return super.sendEvent(event)
+            if !taken.isEmpty, taken.count == all.count { return }
         }
-        guard remote.takesRemote else { return super.sendEvent(event) }
-        if event.type == .touches, let touches = event.allTouches {
-            let indirect = touches.filter { $0.type == .indirect }
-            if !indirect.isEmpty {
-                remote.remoteTouches(indirect)
-                return
-            }
+        if let watcher = presses, event.type == .touches, let touches = event.allTouches {
+            let clickpad = touches.filter { $0.type == .indirect }
+            if !clickpad.isEmpty, clickpad.count == touches.count, watcher.steers(clickpad) { return }
         }
         super.sendEvent(event)
     }

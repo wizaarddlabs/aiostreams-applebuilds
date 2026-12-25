@@ -1,0 +1,53 @@
+diff --git a/packages/web/src/lib/input/return.ts b/packages/web/src/lib/input/return.ts
+index 4445346..953cb79 100644
+--- a/packages/web/src/lib/input/return.ts
++++ b/packages/web/src/lib/input/return.ts
+@@ -33,6 +33,19 @@ function spotOf(el: HTMLElement): Spot {
+   };
+ }
+ 
++/**
++ * A tab that isn't picked gives way to its row's picked one: a tab picks as it's focused, and focus
++ * put back on a tab not picked would pick it, as it did when the page it was on had gone (AIOStreamsTVOS).
++ */
++function unpicked(el: HTMLElement | null): HTMLElement | null {
++  if (!el?.matches('[role=tab][aria-selected=false]')) return el;
++  return (
++    el
++      .closest('[role=tablist]')
++      ?.querySelector<HTMLElement>('[role=tab][aria-selected=true]') ?? el
++  );
++}
++
+ // Pages kept hidden behind this one can have the same rows and items.
+ const shown = (el: Element) => !el.closest('[inert]');
+ 
+@@ -83,9 +96,13 @@ export function returnFocus(router: AnyRouter): () => void {
+       const spot = spots.get(keyOf(toLocation));
+       if (!spot && !usingKeys()) return;
+       // A new entry of the same kind of page keeps the keys on the same control, where it has one.
++      // One on the page only: picking Discover in a TV's navigation left focus on its entry there,
++      // which Discover's redirect to its last catalog gave back, opening the navigation again
++      // (AIOStreamsTVOS).
+       const same =
+         !spot &&
+         onPage?.isConnected &&
++        !!onPage.closest('[data-page]') &&
+         pageOf(fromLocation) === pageOf(toLocation)
+           ? spotOf(onPage)
+           : undefined;
+@@ -97,9 +114,11 @@ export function returnFocus(router: AnyRouter): () => void {
+         if (active && active !== document.body && !active.closest('[inert]'))
+           return;
+         const waited = performance.now() - opened;
+-        const el = spot
+-          ? (find(spot) ?? (waited > GONE_MS ? startOf() : null))
+-          : ((same && find(same)) ?? startOf());
++        const el = unpicked(
++          spot
++            ? (find(spot) ?? (waited > GONE_MS ? startOf() : null))
++            : ((same && find(same)) ?? startOf())
++        );
+         if (el) focusOn(el);
+         else if (waited < RETRY_MS) frame = requestAnimationFrame(look);
+       };

@@ -8,7 +8,8 @@ import QuartzCore
  * Seek-bar thumbnails, answering the page's `player-thumbnail` asks as
  * AIOStreams' desktop and Android apps do: a keyframe's picture for the
  * position, the newest ask wins, the picture in `showingMs` isn't sent again,
- * and each picture is a JPEG the page loads from `/thumbnail/<file>-<ms>.jpg`.
+ * and each picture is a JPEG sent to the page as a `data:` address, as the renderer serves nothing
+ * under the page's own address but the web build.
  *
  * Where the player already holds the position, the engine makes the picture
  * from that (`scrubThumbnail`), asking the source for nothing. Elsewhere
@@ -54,8 +55,8 @@ final class Thumbnails {
     /// The newest ask not yet answered, in rounded milliseconds, and the picture showing then.
     private var wanted: (ms: Int64, showing: Int64?)?
     private var working = false
-    /// Positions that gave no picture after every try, not tried again for this file.
-    private var failed = Set<Int64>()
+    /// Positions that gave no picture after every try, and when: not tried again for `failedFor`.
+    private var failed: [Int64: CFTimeInterval] = [:]
     /// Tries that gave no picture, by position.
     private var tries: [Int64: Int] = [:]
     /// Whether this file has given a picture yet, when it first gave none, and if it was found to have none.
@@ -111,7 +112,11 @@ final class Thumbnails {
         }
         if hasNone { return answer(nil) }
         // Not `src: null`: the page takes that for a file with no pictures at all, and stops asking.
-        if failed.contains(ms) { return }
+        if let at = failed[ms] {
+            if CACurrentMediaTime() - at < Self.failedFor { return }
+            failed[ms] = nil
+            tries[ms] = nil
+        }
         wanted = (ms, showing)
         pump()
     }
@@ -128,7 +133,7 @@ final class Thumbnails {
         buffered = false
         url = nil
         wanted = nil
-        failed = []
+        failed = [:]
         tries = [:]
         madeOne = false
         firstMiss = nil
@@ -148,6 +153,7 @@ final class Thumbnails {
         let generation = archive != nil ? catchUpGeneration() : 0
         Task { [weak self] in
             let seconds = Double(ask.ms) / 1000
+            let began = CACurrentMediaTime()
             var picture: CGImage?
             // The picture is kept and sent under this: the ask's own second, or for an archive's minute, the minute's.
             var keep = ask.ms
@@ -199,6 +205,10 @@ final class Thumbnails {
                 return self.pump()
             }
             let kept = ThumbnailStore.has(self.path(keep))
+            let took = CACurrentMediaTime() - began
+            if took >= Self.slow {
+                EngineLogBook.note("[thumbnails] \(jpeg == nil ? "none" : "one") at \(ask.ms / 1000) s took \(Int(took)) s")
+            }
             if jpeg != nil || kept {
                 self.madeOne = true
                 self.tries[ask.ms] = nil
@@ -257,12 +267,14 @@ final class Thumbnails {
         NSLog("[thumbnails] none at %lld ms (try %d)", ask.ms, count)
         if !madeOne, count >= Self.triesBeforeNone, now - (firstMiss ?? now) >= Self.secondsBeforeNone {
             NSLog("[thumbnails] the file gave none for %.0f s; telling the page it has none", now - (firstMiss ?? now))
+            EngineLogBook.note("[thumbnails] the file gave none")
             hasNone = true
             wanted = nil
             return answer(nil)
         }
         if count >= Self.triesPerPosition, madeOne {
-            failed.insert(ask.ms)
+            failed[ask.ms] = now
+            EngineLogBook.note("[thumbnails] none at \(ask.ms / 1000) s after \(count) tries")
             return
         }
         // Only the newest ask is tried again; a newer one already waiting goes first.
@@ -284,9 +296,9 @@ final class Thumbnails {
     private func answer(_ ms: Int64?) {
         guard let url else { return }
         var message: Message = ["type": "player-thumbnail", "url": url, "src": NSNull()]
-        if let ms {
+        if let ms, let jpeg = ThumbnailStore.image(path(ms)) {
             message["positionMs"] = Double(ms)
-            message["src"] = path(ms)
+            message["src"] = "data:image/jpeg;base64," + jpeg.base64EncodedString()
         }
         send(message)
     }
@@ -322,6 +334,10 @@ final class Thumbnails {
     private static let retrySeconds: TimeInterval = 1
     /// Once the file has given a picture, a position is given up after this many tries.
     private static let triesPerPosition = 5
+    /// And tried again when asked for this long after: the tries can all fall while playback is short of data.
+    private static let failedFor: TimeInterval = 8
+    /// A picture that took longer is noted in the log: the page has moved on from it by then (`ROW_WAIT_MS`).
+    private static let slow: TimeInterval = 5
     /// Until it has, the page is told the file has none after this many tries at one position,
     /// this long after the first gave none: longer than the extractor yields after a seek.
     private static let triesBeforeNone = 8
@@ -352,7 +368,7 @@ enum ThumbnailStore {
         while order.count > kept { images.removeValue(forKey: order.removeFirst()) }
     }
 
-    /// For the web view's scheme handler.
+    /// A kept picture, by its path.
     static func image(_ path: String) -> Data? {
         lock.lock()
         defer { lock.unlock() }

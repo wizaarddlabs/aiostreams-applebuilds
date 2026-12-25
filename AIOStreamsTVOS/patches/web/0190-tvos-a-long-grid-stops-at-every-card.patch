@@ -1,0 +1,85 @@
+diff --git a/packages/web/src/hooks/use-mark-out-of-view.ts b/packages/web/src/hooks/use-mark-out-of-view.ts
+index d88806f..811909a 100644
+--- a/packages/web/src/hooks/use-mark-out-of-view.ts
++++ b/packages/web/src/hooks/use-mark-out-of-view.ts
+@@ -18,6 +18,11 @@ export function useMarkOutOfView(
+     if (!cards || !enabled) return;
+ 
+     const drawn = [...cards].filter((card) => card.firstElementChild);
++    // A grid's cards far off the screen hold nothing (NearCell), so they aren't watched from here on, and
++    // kept a mark from before for good: once more titles had come, the arrows passed over them on the way
++    // back up, to the page's top (AIOStreamsTVOS).
++    for (const card of cards)
++      if (!card.firstElementChild) card.removeAttribute('data-nav-out');
+     const stops = drawn.map((card) =>
+       watch(
+         card,
+diff --git a/packages/web/src/lib/input/focus.ts b/packages/web/src/lib/input/focus.ts
+index d47da2e..7afed3d 100644
+--- a/packages/web/src/lib/input/focus.ts
++++ b/packages/web/src/lib/input/focus.ts
+@@ -238,6 +238,33 @@ type Candidate = Way & { el: HTMLElement; rect: DOMRect };
+ /** Neighbours in focus's own group that a sideways move may reach out of sight. */
+ const NEIGHBOURS = 3;
+ 
++/** The most columns a card grid has, and so how far off a card's row above or below begins. */
++const MOST_COLUMNS = 12;
++
++/** The cell of a `data-nav-wrap` grid that `el` is in, with its grid. */
++function cellOf(el: Element): { grid: Element; cell: Element } | null {
++  const grid = el.closest('[data-nav-wrap]');
++  if (!grid) return null;
++  let cell: Element = el;
++  while (cell.parentElement && cell.parentElement !== grid)
++    cell = cell.parentElement;
++  return cell.parentElement === grid ? { grid, cell } : null;
++}
++
++/**
++ * Whether a grid goes on that way from `from`, with a row that may not be drawn yet: a held key can
++ * outrun it, and Up then went to the page's top (AIOStreamsTVOS).
++ */
++function gridGoesOn(from: Element, dir: Direction): boolean {
++  const at = dir === 'up' || dir === 'down' ? cellOf(from) : null;
++  const end =
++    dir === 'up' ? at?.grid.firstElementChild : at?.grid.lastElementChild;
++  if (!at || !end) return false;
++  const here = at.cell.getBoundingClientRect().top;
++  const there = end.getBoundingClientRect().top;
++  return dir === 'up' ? there < here - 1 : there > here + 1;
++}
++
+ /** Each group's nearest box that clips it top and bottom, found once. */
+ const clippers = new WeakMap<Element, Element | null>();
+ 
+@@ -286,6 +313,16 @@ function candidates(
+   if (sideways && group && at >= 0)
+     for (let i = at - NEIGHBOURS; i <= at + NEIGHBOURS; i++)
+       if (all[i] && group.contains(all[i])) near.add(all[i]);
++  // The next row's cards may still be marked as out of sight, where a held key goes faster than they
++  // are measured (AIOStreamsTVOS).
++  const beside = sideways ? null : cellOf(from);
++  let next: Element | null = beside?.cell ?? null;
++  for (let i = 0; next && i < 2 * MOST_COLUMNS; i++) {
++    next = dir === 'up' ? next.previousElementSibling : next.nextElementSibling;
++    if (!next?.hasAttribute('data-nav-out')) continue;
++    for (const el of next.querySelectorAll<HTMLElement>(FOCUSABLE))
++      near.add(el);
++  }
+   const far = new Map<Element, boolean>();
+   return all.filter((el) => {
+     if (ruledOut(el)) return false;
+@@ -1093,6 +1130,13 @@ export function move(dir: Direction): boolean {
+   drifts = [];
+   if (wait) return true;
+   const grid = from.closest('[data-nav-wrap]');
++  if (
++    grid &&
++    near !== back &&
++    !(near && grid.contains(near)) &&
++    gridGoesOn(from, dir)
++  )
++    return true;
+   if (!near || (grid && near !== back && !grid.contains(near))) {
+     const next = wrapped(from, dir);
+     if (next) {

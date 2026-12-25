@@ -8,6 +8,9 @@ import UIKit
  * `MediaPlayPause`. Back goes through the bridge, as on Android. Held for a
  * second, Play/Pause opens the app's own menu instead. Follows the working
  * aiostreams-tvos project's RootViewController.
+ *
+ * With AIOStreams/renderer it is given the arrows and swipes alone (`MainViewController.steers`): the other
+ * buttons go to the page through the renderer's view.
  */
 final class RemoteInput {
     /// `swipe` marks an arrow a swipe on the clickpad sent, rather than a click on its edge, so the page can

@@ -65,32 +65,27 @@ have to match.
 
 ```
 ┌──────────────────────────── screen ────────────────────────────┐
-│  WKWebView, transparent: the web app and its player controls   │
-│        ▲  window.aiostreamsApp: JSON messages both ways        │
-│  SubtitleOverlay: the engine's subtitles, in the page's style  │
-│  AetherPlayerView: AVPlayer's picture, or the engine's own     │
+│  RendererView, see-through: the web app and its player controls │
+│        ▲  window.aiostreamsApp: JSON messages both ways         │
+│  SubtitleOverlay: the engine's subtitles, in the page's style   │
+│  AetherPlayerView: AVPlayer's picture, or the engine's own      │
 └────────────────────────────────────────────────────────────────┘
 ```
 
-The web layer follows the working aiostreams-tvos project, which loads an AIOStreams server's own
-page the same way:
+This branch shows the page in [AIOStreams' renderer](https://github.com/AIOStreams/renderer), which
+upstream's TV apps use instead of a browser. There is no WebKit in the app.
 
-- **The web view** is WKWebView. tvOS ships WebKit but leaves it out of the SDK, so `AIOWebView.m`
-  loads it with `dlopen` and calls it through the Objective-C runtime.
-- **The page** is `packages/web`'s standalone build, bundled in the app as `WebBuild` and served by
-  a URL scheme handler at `aiostv://localhost/`, so it has an origin of its own for sign-ins and
-  settings.
-- **Filling the screen:** WebKit fits the page to the screen less tvOS's safe area but draws it
-  from the left edge, leaving a strip on the right. The app cancels the safe area and hands the web
-  view the whole screen to lay out in (`fillScreen`).
-- **The focus ring:** WebKit only counts the page focused while its content view is first responder,
-  and `:focus` and `:focus-visible` need that. The app makes it first responder after each load and
-  whenever its own screens close (`focusPage`).
-- **The remote:** `AppWindow` takes the remote's presses and swipes before WebKit's content view
-  can, and hands them to the page as keys through `__aioTV`.
-- **The bridge** is the page's `window.aiostreamsApp`, added by a user script at document start.
-  Page to app goes through `webkit.messageHandlers.aiostreamsNative`; app to page through
-  `evaluateJavaScript`, which never blocks the app.
+- **The page** is `packages/web`'s standalone build, bundled in the app as `WebBuild`. The renderer
+  reads it from that folder under `https://aiostreams.localhost/` (`RendererBridge.address`).
+- **The view** is the renderer's `RendererView` (`App/Web/RendererPage.swift`), see-through where the
+  page draws nothing, so the video shows beneath. It runs in the app's own process, with JavaScriptCore
+  (no JIT) and its own drawing on the GPU.
+- **The remote:** the arrows go through tvOS's focus to the renderer's focus grid. The app hands the other
+  presses to the renderer (`take`), sends Menu to the page as Back, and opens the app menu on a held
+  Play/Pause (`MainViewController`'s `presses…`). A field opens the renderer's own full-screen keyboard.
+- **The bridge** is the page's `window.aiostreamsApp` (`App/Web/RendererBridge.swift`), run by the renderer
+  before the page's scripts. Page to app goes through the renderer's port; app to page goes as port
+  messages, which the bridge hands to the page or runs (`RendererPage.evaluate`).
 - **The player** is [AetherEngine](https://github.com/superuser404notfound/AetherEngine) (LGPL),
   added through Swift Package Manager by the local package `Packages/AetherHost`. FFmpeg reads the
   file and repackages it for AVPlayer, so VideoToolbox decodes and tvOS presents the video and sound
@@ -137,7 +132,7 @@ PCM and never Atmos.
   window, with or without a display mode switch. Some receivers may show multichannel PCM rather
   than Atmos for the window. Not yet tried on a receiver.
 - **(Experimental) Bitstream passthrough** (Settings → Audio → Output on the page, tvOS only, off by
-  default, from the next video; `patches/web/0165-tvos-bitstream-passthrough-switch.patch`): AetherEngine's
+  default, from the next video; `patches/web/0165-tvos-bitstream-passthrough.patch`): AetherEngine's
   `LoadOptions.audioBitstreamPassthrough` sends AC-3, E-AC-3 (Atmos included) and DTS to the receiver
   undecoded, wrapped into IEC 61937 bursts inside PCM, so the receiver decodes them and shows their
   format. DTS-HD goes as its DTS core, and TrueHD decodes as before. The engine's lossless option
@@ -325,6 +320,148 @@ closes first, Back stops the test video, and the menu reports on it as on any vi
   SDR, trailers, and titles within the peak or without metadata keep their route; the engine logs
   one `[VideoProcessing]` line why, and turns the tone map off for a video the Apple TV falls behind on.
 
+### The renderer
+
+What changed from the WebKit builds, on this branch:
+
+- **Gone with WebKit:** `AIOWebView`, `BridgeScript`, the art the app drew beneath the page (backdrop, wash,
+  theme background, trailer shades), the app's artwork cache and picture fitting, its remote and keyboard
+  screens, and the 41 web patches that only worked around WebKit's memory limit or tuned that art. The page
+  draws all its own art. See `patches/web` for the 52 that remain.
+- **Kept, in the renderer's bridge:** the update notice setting, the player's picture-in-picture button, the
+  `player-load` framing and `hello`.
+- **Back after going with those patches** (`patches/web/0187-tvos-small-things-the-webkit-patches-also-did.patch`):
+  a row's cards are numbered (`data-index`) for themes, and a catalog nothing shows keeps only its first two pages.
+  The docked preview is measured only for scrolls that move it, upstream's own since `6630935`. In the bridge: `data-tvos` on the page for custom CSS,
+  and the Casual and Cursive subtitle fonts in the page's previews (`app-fonts/`, `scripts/fetch-web.sh`).
+- **The artwork background:** a wash finished after focus has moved to another card is kept for later, not
+  shown (`patches/web/0186-tvos-the-wash-keeps-up-with-the-remote.patch`). In a dialog (the versions dialog), its box
+  is as tall as the screen from the dialog's top, trimmed by the dialog: stretched to the dialog's edges it
+  stopped about 50 px short of the bottom on the TV, though not headless. Its backdrop came up to 20 s
+  late behind the posters still loading, which the renderer's v0.7.0 fixes, loading the newest pictures first.
+  It also keeps up with the remote (`patches/web/0186-tvos-the-wash-keeps-up-with-the-remote.patch`): the page
+  makes a wash as focus lands on a card, not half a second later, with the next card's the same way, and the ones
+  beside it once its own shows. It shows after 350 ms on a card (500 upstream) and fades in 350 ms (600), and the
+  page keeps the last 40 it made rather than all of them.
+- **The Live TV guide's rows jump** a row at a time, as in WebKit (`patches/web/0112`). A slide was tried again
+  here, and its text shook on the TV beside a channel playing in the preview, just as it had there.
+- **Up a long grid** stops at every card (`patches/web/0190-tvos-a-long-grid-stops-at-every-card.patch`). The web
+  app marks a grid's cards off the screen for the arrows to skip, and once more titles had loaded, the older cards
+  kept the mark for good: on the way back up focus slipped sideways, then jumped to the page's top.
+  A held Up could also outrun the marks and the drawing of the next row, with the same end; it now waits for the
+  row (`patches/web/0190-tvos-a-long-grid-stops-at-every-card.patch`).
+- **The arrows are the app's own**, as in the WebKit app (`RemoteInput`): a swipe up or down moves one row, or two when
+  it's long, across it moves as many posters as its length, and a held edge repeats. The renderer's come from tvOS's
+  focus moving through an invisible grid, which goes by a swipe's speed, and quick swipes put that in tvOS's fast
+  scrolling. While the page has the remote, `AppWindow` keeps the arrows and swipes from tvOS and gives them to the
+  page through the bridge (`arrow`). A held edge's repeats are presses of their own, as the page drops about half of
+  those marked as repeats.
+- **Scrolling by held or quick steps** goes at one even speed (`patches/web/0184-tvos-quick-steps-scroll-at-one-even-speed.patch`):
+  the focus grid sends every step as a press of its own, never as a held key's repeat, so the page eased each
+  row to rest and a long grid surged with every one. Steps under 320 ms apart now carry one motion on from its
+  place and speed, held until the next is due, then coast to rest. It's worked out per step and played by the
+  renderer, so it costs the page nothing per frame. Rows sideways take it too.
+- **Title art and the hero's art**, without the artwork background, lose the 2 px fade at their bottom: the
+  renderer's gradient mask left the 3 rows above it unshaded, a bright line along the art's bottom. The fade
+  is upstream's guard against GPUs that draw the art's last row past the shade, which the renderer doesn't
+  do. With the artwork background the shades are see-through and that mask is the art's whole fade into
+  the wash, so it stays.
+- **A trailer behind the page** (a card's, the hero's, a title page's): upstream masks a hole in the page's
+  background for it with an SVG picture, and on the TV the background still covered the trailer. The renderer
+  draws that hole right when tested headless, so the cause is somewhere else, not yet found. Here the page draws
+  its background, artwork included, in pieces around the trailer, and two more over its bottom and start that
+  fade out as upstream's hole does with the artwork background on
+  (`patches/web/0185-tvos-trailers-behind-the-page.patch`). The app draws the page's colour behind the
+  video (`tvos-page-color`) and clips the video to the trailer's spot, which upstream makes it larger than (2.39:1
+  across the hero, to crop a trailer's own bars; `patches/web/0185-tvos-trailers-behind-the-page.patch`).
+- **The hole** for a docked preview or a trailer is the renderer's own `cut`, not a mask on the view
+  (`VideoStage.cut`). A moving box has its hole stepped every frame along the box's move.
+- **The remote's extras, in the bridge:** Left from the first poster of a grid's line (Discover, Favourites)
+  goes into the navigation rather than to the end of the line above, and Right comes back to that poster. A
+  swipe's arrows are told from a click's for Live TV (`__aioTV.swiping`, patches/web/0135): the app
+  says which with each arrow.
+- **Searchable lists** (the pickers with up and down carets): cmdk takes OK in their search field to pick the
+  highlighted entry, so the renderer never opens its keyboard there. As in the WebKit app, OK picks the
+  highlighted entry, and with nothing highlighted opens tvOS's full-screen keyboard (`FieldKeyboard`); so does
+  Up from the top entry, but not a held Up. The keyboard types into the field as it goes (`tvos-keyboard`).
+  The keyboard's own presses come on to the app's screen as well, and OK on a key picked the first result: while
+  anything is over the page, the page gets no presses (`MainViewController.isCovered`).
+- **Custom CSS off** (`App/Web/CustomCSS.swift`): the renderer shows one page a launch, so in place of the WebKit
+  app's Reload without custom CSS, the app menu has "Turn off custom CSS", from the next launch until it's turned
+  back on there. A launch that ends before its page has run 20 s turns it off for the next, which says so; leaving
+  the app in that time doesn't count.
+- **Not there yet:** Font from a link (it needed WebKit's scheme handler).
+- **The Search page's keyboard is in the page** (`App/Input/SearchScreen.swift`, first made for the WebKit app's
+  `feat/native-keyboard`): tvOS's search keyboard, embedded over the page for as long as Search shows, with either of
+  tvOS's keyboards (Settings → General → Keyboard) and either navigation. The page hides its own title and field and
+  makes the room (the search part of `RendererBridge.swift`), with its own background, artwork included, behind the keys.
+  - **Linear keyboard:** one row across the top, beside the sidebar 72 pt down, as Tubi's is, or under the top bar. The
+    page's content goes below it. What fits on the first screen is shown with the keys over it, and further down they
+    scroll off with the page: the page tells the app each frame how far up it's drawn (`tvos-search-scroll`).
+  - **Grid keyboard:** a column next to the sidebar, or under the top bar at the page's left (on the right for a
+    right-to-left page). The content goes beside it, in fewer columns, and scrolls while the keys stay. A gradient mask
+    keeps rows that slide along from showing under the keys. (The renderer draws no `clip-path`.)
+  - **Which keyboard:** tvOS doesn't say, so it's measured once drawn, and laid out again if it isn't the one drawn last
+    time. That, and where tvOS put the grid, are remembered (`KeyboardMemory`), so it happens once.
+  - **Recent searches and suggestions** are one row of pills that scrolls along, first under the linear keyboard or
+    beside the grid, with Clear all at its end; holding OK on a recent one removes it
+    (`patches/web/0192-tvos-search-terms-in-a-row-of-pills.patch`). A picked one goes into tvOS's field too.
+  - **No field before the keys:** the page hides its title and field as soon as it asks for the keys, with
+    its content clear of where they were last time (saved in the page's storage), rather than once the app has
+    measured tvOS's keyboard, a couple of seconds later. With no keys within 3 s, its field shows again.
+  - **The remote:** off the keys, Down (linear) or across from the last column (grid) goes to the first pill or result;
+    Up from the results' top row (linear), or back across from their first column (grid), returns. A held key stops at
+    the grid's edge rather than going past it. Toward the sidebar from the first key opens it, and the keys fade; away
+    from it, or Back, returns. Up from the keys goes to the top bar, and Down returns. Back in the results goes to the
+    keys, and from there to the navigation. Back from a title goes to the result that led to it. Play/Pause switches
+    tvOS's keyboard, and held it opens the app menu.
+  - **Back from a title**, the keys fade in once the result has the remote (`veilKeys`): tvOS gives it to them first as it
+    draws them, at the screen's top, which showed as a flash. tvOS draws a frame as it shows its keyboard, whole
+    whatever is set on its views, so a still of the page lies over them for that long, in a window above (`coverKeys`).
+    Back to a lower row, they go up with the page only once tvOS has let go of them: moved as focus left them, tvOS
+    moved them up as well, by their own height (178 pt in the simulator's log), and over the page's top they then lay on
+    the top bar until they had focus again.
+  - **As Search goes**, tvOS empties the field and fades its keyboard out over the page that comes next, for about a third
+    of a second. Its views are hidden for a second, or until another field is typed in (`SearchScreen.hideForNow`).
+  - **The keys' edges:** tvOS's keyboard is one item to tvOS's focus system. A move between keys is a focus update; a
+    click off its edge makes none, and is told by that 0.35 s later (`awaitEdge`), and a swipe by tvOS finding nowhere
+    to go (`keysBlocked`). A swipe can't open the sidebar. The window sees the presses first (`AppWindow`).
+  - **The keys stay on screen** while the results have the remote. tvOS puts its search keyboard away as focus goes
+    into a scroll view, which the renderer's focus grid is, so on Search a plain view (`FocusHold`) has it instead.
+  - **The top bar** scrolls off with the page, as on the web app's other pages. What fits on the first screen is reached
+    without the page moving, so it stays level with the keyboard's field until then (`keepAtTop`).
+  - **Menus and dialogs:** tvOS draws its keyboard over the whole page, so the keys fade for one that lies where they
+    are, and stay for one that's clear of them, as a result's menu mostly is.
+    One that opens from another, as a playlist's Delete does from the Playlists panel, leaves them faded while either lies
+    over them.
+  - **Another Search page:** the Search tab, pressed on Search, opens a new one over it, and Back takes it off. The keys
+    that are open go on in it (`moveKeys`).
+  - **Another field's keyboard:** tvOS has one keyboard, so while a playlist's name is typed over Search the search's keys
+    leave it alone (`stepAside`), and they're built again after, as tvOS doesn't draw them again itself.
+  - **The field's hint** ("Hold to dictate") shows while the field is empty and makes way for what's typed (`fitField`).
+  - **Focus the page moves itself:** it puts focus on its tab, or on a first result, each time what's typed goes into
+    its address. While the keys have the remote the bridge undoes that.
+- **Where it comes from:** `scripts/fetch-renderer.sh` downloads `renderer-apple.zip` from a release of
+  [AIOStreams/renderer](https://github.com/AIOStreams/renderer) (`v0.7.0`, which has the fixes the app first took
+  from the fork mickey2266/renderer). It checks it against the release's `SHA256SUMS`, and puts
+  `Renderer.xcframework` and its `renderer-licenses.json` in `build/`, which `project.yml` embeds; CI runs it before generating the
+  project. The renderer's own build takes a Mac with Xcode and Rust nightly. It's AGPL-3.0-only, like the
+  torrent and usenet engine.
+
+#### Renderer workarounds
+
+Bugs found in AIOStreams' renderer and still in v0.7.0, worked around in the app:
+
+| Bug | Workaround in the app | Where the fix belongs |
+| --- | --- | --- |
+| A 2 px gradient mask at a box's bottom leaves the 3 rows above it unshaded by its children | The bridge drops that mask from title art and the hero's art without the artwork background (with it, the mask is the art's fade) | `crates/paint` (the mask's fast path) |
+
+Not found to be the renderer's: a trailer covered by the page's background (upstream's hole draws right in the
+headless renderer; the page draws its background around a trailer instead, which stays). Not the renderer's: the artwork background trailing a card behind (the web app shows a wash made after focus
+moved on; `patches/web/0186-tvos-the-wash-keeps-up-with-the-remote.patch`), a searchable picker's OK, which cmdk takes so the renderer's keyboard never opens (the web
+app's; worked around in the bridge), and the iOS players, picked by a user agent the renderer reports as an
+Apple TV (`patches/web/0019-tvos-external-players.patch`).
+
 ### Subtitles
 
 The engine decodes them, text, ASS and PGS, DVB and DVD pictures, and the app draws them over the
@@ -335,27 +472,24 @@ page's subtitle size, which the player's controls step too.
 
 ASS and SSA go to libass (`App/Player/AssRenderer.swift`, from
 [swift-libass](https://github.com/mihai8804858/swift-libass)), as mpv drew them: the file's
-styles, positioning, animation, karaoke and drawings. Dialogue is drawn 20% under the file's size
-and scaled by the page's subtitle size, as the text subtitles are; signs keep theirs. Fonts
+styles, positioning, animation, karaoke and drawings. Dialogue is drawn at the file's own
+size at the page's Normal and scaled by the page's subtitle size from there, as the Android app and mpv do; signs keep theirs. Fonts
 come from tvOS through CoreText, from a script's own `[Fonts]` section and from the fonts attached
 to an MKV, which the engine hands over and libass is given as the track asks for them. When the page forces its style on ASS (Apply to styled subtitles too), libass
 puts it on the dialogue, as mpv does, and signs keep their own look.
 
 libass draws in the screen's own pixels, 3840x2160 on a 4K TV, whatever the video's size, so outlines
 and small signs are sharp. Only the areas with something in them are blended, each into a picture of
-its own (`AssBox.areas`), and dimmed for HDR as they are. When three frames in a row still take over
-33 ms, as heavy typesetting can on an older Apple TV, it draws at 1080p, which tvOS scales up, until
-10 s have gone by with only quick ones (`AssPace`). Both changes are in the subtitle log, and
-`[subtitles] slow` says what size the slowest frames were drawn at.
+its own (`AssBox.areas`), and dimmed for HDR as they are.
 
-**Font from a link** (Settings > Subtitles, `patches/web/0178-tvos-subtitle-font-from-a-link.patch`) stands in
-for the page's Font file, which needs a file picker tvOS doesn't have. The app downloads the link itself
-(`/font?u=<address>` on its scheme, http or https, a `.ttf` or `.otf` of at most 20 MB), the page keeps it
-as it does a picked file, so it shows in the Font list and its preview, and sends it back as `subtitle-font`.
-The app keeps it, registered for itself alone (`App/Player/SubtitleFontFile.swift`, as the iOS app's
-`SubtitleFont`), in Caches as tvOS gives an app no other folder to write to, and draws the text subtitles
-and libass's forced style in it. It's registered again at each launch; if tvOS empties Caches for space, the
-font goes with it and is added again from the link.
+It draws up to 2.5 s ahead of the video, as the Android app does (its `AssSurface`), so a sign that takes long to draw
+is ready as it's due and heavy typesetting keeps up with the text it covers. The Android app draws the moment of each
+of the video's frames; here a picture is drawn as a line starts or ends, and for each frame only while one that moves
+shows, as nothing changes between (`AssTimeline`). A seek, or a change of the subtitles' size or place, starts the run
+ahead over (`AssMoments`), and what it holds is limited to 96 MB, less on a 3 GB Apple TV. When three frames in a row
+take over 33 ms and still weren't ready as they were due, it draws at 1080p, which tvOS scales up, until
+10 s have gone by with only quick ones (`AssPace`). Both changes are in the subtitle log, and
+`[subtitles] slow` says how many slow frames showed late, and what size the slowest were drawn at.
 
 The engine's clock is read about every 0.1 s, so on its own it would draw ASS animation, fades and
 karaoke at 10 frames a second and show or remove each subtitle up to 100 ms late. While the video
@@ -405,7 +539,7 @@ tvOS's **Reduce Motion** stops trailers from starting by themselves, as the page
 
 A trailer plays on **AVPlayer from its own address** wherever AVPlayer can open it (YouTube's HLS,
 or an address naming HLS, MP4, M4V or MOV), as another player would; the page marks a trailer's
-load (`patches/web/0067-tvos-trailers-marked-for-the-app.patch`). Remuxed by the engine, a trailer
+load (`patches/web/0102-tvos-player-load-says-more.patch`). Remuxed by the engine, a trailer
 file's closed captions never reached AVPlayer, so the player listed no subtitle track for them. In
 the trailer player the app picks a track by the page's subtitle mode, again once AVPlayer has listed
 its tracks; a trailer playing by itself shows none, with AVPlayer's own pick by the system's caption
@@ -431,8 +565,8 @@ Addresses in these lines keep only their host, and keys and tokens (Jellyfin's `
 Seeking shows a picture of the keyframe at or before the position, over the seek bar and in the
 remote's scrub row, as in AIOStreams' desktop and Android apps. The app answers the page's
 `player-thumbnail` asks the way those apps do: the newest ask wins, the picture on screen isn't
-sent again, and each picture is a 384-pixel-wide JPEG the page loads from
-`aiostv://localhost/thumbnail/…` (the newest 256 are kept).
+sent again, and each picture is a 384-pixel-wide JPEG sent to the page as a `data:` address (the
+newest 256 are kept).
 
 AetherEngine's `FrameExtractor` makes them (`App/Player/Thumbnails.swift`): a decoder of its own on
 the file that seeks to keyframes, tone maps HDR and Dolby Vision to SDR, and holds back while the
@@ -495,7 +629,7 @@ with `stream-open`, which the engine answers with a loopback address for the pla
   opens the version again where it was (`patches/web/0110`); the player doesn't reload the old address.
 - A WireGuard file (**Settings → Player → Streaming**, VPN) is pasted, as tvOS has no files to import.
   The Apple TV's keyboard takes it as one line, so the page puts its line breaks back before it saves it
-  (`patches/web/0111`); otherwise its `# Device:` comment would hide the settings after it from the engine.
+  (`patches/web/0158`); otherwise its `# Device:` comment would hide the settings after it from the engine.
 - The app ignores SIGPIPE, which a write to a closed socket would otherwise end it with, and the engine's
   C functions catch a panic rather than let it end the app.
 - The engine is sized by the Apple TV's memory (`EngineStreams.profile`). With 4 GB (the Apple TV 4K
@@ -529,13 +663,13 @@ again.
 
 - With the page's setting that merges Next Up into Continue Watching on, the Top Shelf shows the
   list as one **Continue Watching** row, in the home page's order, as the home page does. The page
-  says so with the list (`merged` on `watch-next`, `patches/web/0074-tvos-top-shelf-merges-next-up.patch`)
+  says so with the list (`merged` on `watch-next`, `patches/web/0181-tvos-top-shelf.patch`)
   and sends it again when the setting changes.
 - **Top Shelf**, in a Home screen card of its own after the Home card in the settings, a setting
   of the Apple TV app's own for this Apple TV, picks how it shows them: as **Thumbnails**, each title's landscape picture (the
   default), as **Posters**, each movie's or show's poster (an episode shows its show's), as a **Carousel**,
   or Off, which leaves the Top Shelf image. The page sends the choice with the list (`shelf` on `watch-next`, and
-  each title's `poster`, `patches/web/0104-tvos-top-shelf-setting.patch`).
+  each title's `poster`, `patches/web/0181-tvos-top-shelf.patch`).
 - **Carousel** shows the same titles full screen, as the TV app shows its own (`TVTopShelfCarouselContent`,
   `.details` style, which lays no button over the picture), in the list's order. The app draws each title's picture itself, as NuvioTVOS does
   (`App/Support/TopShelfCarousel.swift`): the movie's or show's backdrop without its title, darkened toward the
@@ -548,7 +682,7 @@ again.
   such an episode's name and overview stay out of the list. Focused in the shelf, the
   title shows the row it's from and the episode (`Continue watching · S1 E3`), its overview and running time.
   The page sends each title's `backdrop`, `logo`
-  and landscape poster `art`, and its overview as `description` (`patches/web/0181-tvos-top-shelf-carousel.patch`).
+  and landscape poster `art`, and its overview as `description` (`patches/web/0181-tvos-top-shelf.patch`).
 - Selecting a title opens its page in the app (`aiostreams://item/…`); Play plays it, from where it
   stopped (`aiostreams://play/…`). The carousel has a button for each:
   Play, and More Info for the title's page.
@@ -587,197 +721,10 @@ again.
 
 ### Memory
 
-tvOS ends WebKit's web content process when it holds too much, and the page then loads again. What
-kept that from happening while browsing:
-
-- **Artwork size.** The page sizes artwork from the screen, which on a 4K TV asked for 3840-wide
-  backdrops, 32 MB each once decoded. A TV now asks for no picture wider than 1920 pixels
-  (`patches/web/0015-tvos-pictures-at-most-1920-wide.patch`), so a backdrop is 1920×1080 at most,
-  8 MB, as tvOS's own apps draw them. The bridge script also reports a device pixel ratio of 1.
-- **Cards near the screen only.** A grid is 10 or 12 posters across on a TV, so the page's margin
-  of a screen's height above and below kept 300 or more cards mounted. On a TV the grid draws within
-  60% of a screen's height
-  (`patches/web/0028-tvos-long-lists-draw-near-the-end.patch`), and an episode list set to the list
-  layout draws 24 episodes at first and 24 more each time its end comes within a screen, rather
-  than every episode of a season at once.
-- **Artwork workers.** The page shrinks artwork in web workers, which decode whole images inside the
-  page's process, in none of the picture counts. A TV runs two workers with two jobs each, and a
-  slow job lets as many more start (`patches/web/0027-tvos-artwork-workers-limited-and-counted.patch`),
-  where other hosts run three with four. The memory log counts them (workers, running, slow, most
-  at once, queued, bytes kept) beside the page's pictures, with the episodes and glide layers it holds.
-- **Pictures let go of.** The bridge script swaps a picture more than three screens away (cards'
-  artwork, backdrops and logos) for a blank one, which lets WebKit drop its decoded copy, and puts
-  it back within two. It does the same for every picture on a page kept out of sight: the home page,
-  kept under every other page, and the whole page while the player shows. They come back as that
-  page is drawn again. When tvOS warns of low memory, it lets go of all but a little past the screen.
-
-The app menu (hold Play/Pause) shows the app's memory, the pictures, cards and elements the page
-holds, and, when the page's process was ended, what it held just before.
-
-Two more of the bridge script's switches were set while chasing those memory kills:
-
-- **`EFFECTS`**, on since 1.3.0 (`20d2adc`): masks, filters and backdrop filters are drawn as
-  upstream draws them, custom CSS's included. Off, there were none anywhere: WebKit draws each into
-  a surface of its own at the TV's 2x scale, and the kills came within a second or two of an item
-  page opening its version picker, which draws its backdrop under two masks or a poster under a
-  blur across most of the screen. With it on, the screen-sized masks that took a title page there
-  again are still replaced: the hero's and a title backdrop's shades, the art's 2px bottom edge and
-  the frame's 12rem fade are drawn as the gradients those masks make (`solidFades`), which need no
-  surface, and a theme's own rule on them wins (`:where()`). Spoiler blur is drawn without a
-  filter too: the text as a shadow of itself, the pictures as the app's blurred copies. Set it to
-  `false` to take every mask and filter off again, if the memory kills come back.
-- **`LAYERS`**, off: nothing kept as a layer at rest (`will-change`), except the glide layers the
-  slides use, and loading placeholders hold still instead of pulsing. The rotating hero kept
-  several full-screen backdrops as standing layers, about 33 MB each at the TV's 2x. Setting it to
-  `true` in `App/Web/BridgeScript.swift` keeps them again.
-
-The app draws "Background from artwork"'s wash itself beneath the page (`WashStage`), so the page's
-own wash, its `[data-ui=art-wash]` box with a canvas inside, isn't drawn while the app's shows, and
-custom CSS styling it used to change nothing. The page now reads what custom CSS does to that box
-and its canvas and the app's wash follows it (`tvos-wash-look`,
-`patches/web/0139-tvos-app-wash-follows-custom-css.patch`): the box's `display`, `visibility` and
-`opacity` hide or fade the whole wash, and so do the `visibility` and `opacity` of
-`[data-ui=page-background]`, which the box is in (not its `display`, which the bridge sets), the
-canvas's `display` and `opacity` hide or fade its picture, and the box's `background-color` is drawn
-beneath the picture. A theme that hides the canvas and
-colours the box with `--art-tint` gets its flat wash, as on other devices. Filters, blend modes,
-masks, overlays (`::before`, `::after`) and gradients or images on the box still don't reach the
-app's wash. They're read as the wash changes and as the CSS does (`watchStyles`, below), and without
-custom CSS the wash is drawn as before.
-
-The backdrops the app draws (the hero's, the one following the card in focus, a title page's)
-follow custom CSS the same way (`patches/web/0140-tvos-app-backdrop-follows-custom-css.patch`). The
-page loads no picture while the app draws it, so an empty box stands in its place (`ArtStandIn`),
-with the picture's `data-ui` (`hero-backdrop`, `item-backdrop-image`), its layout and
-`data-app-stand-in`, which the bridge leaves shown. That box, the art's frame and each box up to the
-art's own hide it (`display`, `visibility`) or fade it (`opacity`, multiplied), and the stand-in's
-`border-radius`, else the art's box's, else its frame's, rounds its corners (Core Animation rounds
-one radius, so the largest, on the corners that have one). They're read once the page's own fades of
-those boxes have settled, as the app makes those itself, and not while a trailer plays in the art's
-place; an animation that never ends (a theme's slow zoom or pulse) isn't waited for. The stand-in's
-`object-fit` (`cover`, `contain`, `fill`, `none`, `scale-down`) and `object-position` place the
-app's picture in its box, which clips it as the page's would; its `transform` (a still one: CSS's 2D
-matrix, about its `transform-origin`) turns the box; and its `filter`s (`blur`, `brightness`,
-`contrast`, `saturate`, `grayscale`, `sepia`, `hue-rotate`, `invert`, with `opacity()` folded into
-the alpha) are drawn into the picture once with Core Image, in sRGB as CSS's are, the filtered copy
-kept in place of the plain one. tvOS has no filters on a layer, so that copy is made again when the
-filters change, from the plain picture, which is kept while the art is filtered, so it isn't loaded
-again. The stand-in is read with `data-tvos-reading` on it for that moment, which stops a theme's
-animations and transitions on it (`animation: none`), so its own values are followed: a pulse on its
-brightness or opacity, or a Ken Burns zoom, isn't, as the page reads it only now and then and the art
-would jump between whatever values it happened on. On the boxes above it, which the page draws, an
-animation that never ends leaves their opacity out for the same reason. `drop-shadow()`, `url()`
-filters, 3D transforms and masks on the picture aren't followed. Card
-trailers already take the card's rounding (upstream's `card-preview.tsx` reads its
-`border-top-left-radius`). And the page's `body` is kept clear while the app draws the page's colour
-(`BridgeScript`), so a theme that paints it no longer covers the art, the wash and the colour
-beneath the whole page.
-
-More for custom CSS:
-- **`html[data-tvos]`**: set by the bridge before the page's script, so CSS can target this app alone.
-  The page poses as the Android TV app (`data-host='android-app'`, `data-tv`), which rules written for
-  Android TV still match.
-- **The bridge's stand-ins give way to themes**: the gradients drawn in place of the hero's and a
-  title's shade masks, and the art's 2px bottom edge and the frame's 12rem fade (`::after`), are in a
-  sheet of their own (`tvos-cosmetic`) put just after upstream's stylesheet as the page loads. The
-  release build has the one `<link rel=stylesheet>` in its head and no CSS that loads later with a
-  chunk, so at upstream's own weight (one attribute for the shades, none for the edges) they need no
-  `!important`, and a theme's rule on the same parts wins, plain or `!important`, as upstream's CSS
-  reference assumes. The edges are sized by their offsets alone, so a theme's overlay on the same
-  `::after` with `inset: 0` covers the whole picture. The spoilers' text shadow and blurred-art filter
-  and the compact top bar's spacing stay in the early sheet inside `:where()`, so a theme's
-  `!important` rule on them wins; the spoilers' clear fill and blurred shadow are `!important`, so a
-  theme's plain legibility shadow doesn't uncover the text.
-  Taking the masks off, which saves memory, stays as it was.
-- **Read as the CSS changes**: the wash's and the backdrops' looks are read again when a style sheet
-  is added, removed or edited, the root's attributes change or focus moves, and every 5 seconds
-  besides (`watchStyles`, `patches/web/0142-tvos-custom-css-read-on-style-changes-and-cards-numbered.patch`),
-  rather than every second.
-- **The page's colour as a theme sets it**: the colour the app draws beneath the page
-  (`useAppPageColor`, patch 0048) and the keyboard's background are read off
-  `[data-ui=page-background]` itself, so a theme's `background-color` on it, or `--background` set on
-  a box it's in, is followed; one with no colour of its own (a gradient or picture) gives
-  `--background`. Colours with alpha are drawn over black, as nothing is beneath, and both go through
-  a 1-pixel canvas, so `oklch()`, `lab()`, `color()` and `color-mix()` reach the keyboard too. The
-  bridge clears the background's colour only while it's shown over the app's (a trailer's hole, or
-  the app's wash with none of the app's colour beneath, `PAGE_CLEARED`); hidden, it keeps it.
-- **Theme backgrounds behind the page**: the bridge hides `[data-ui=page-background]` while the app
-  draws the page's colour (for the memory) and keeps `body` clear (so it doesn't cover the app's
-  art), which took a theme's picture or gradient there with them. The page now reads both
-  (`useAppPageArt`, `patches/web/0143-tvos-app-draws-theme-backgrounds-behind-the-page.patch`), each
-  with `data-tvos-reading` set on it for that moment, past the bridge's rules, and the app draws them
-  beneath the wash and the backdrop (`PageArtStage`, `tvos-page-art`). From the bottom, as a browser
-  paints them: the body's `background-color` and layers, the page's colour with its alpha
-  (`tvos-page-color`'s `tint`, so a see-through `--background` dims a wallpaper on the body and an
-  opaque one hides it), then the background box's layers, all over black. A body layer that isn't
-  `background-attachment: fixed` (each layer as its own attachment has it) is laid on the document
-  and moves with the page's scroll, in its place among the others. Nothing is drawn the document's
-  size: a picture is one picture view scaled, a pattern repeating down is the screen's height and one
-  tile moved by whole tiles, and a gradient is the screen's size with its line moved along the
-  document. A picture is tiled only along a side it's smaller than its box on, so a `cover` picture,
-  which `background-repeat`'s default leaves repeating, is never drawn into a tile, and a tile is
-  drawn at most a 4K screen's pixels. The document's height alone changing lays the layers again
-  from the pictures and tiles kept (compared as JSON with sorted keys). A picture is decoded at up to
-  3840 wide and two 4K screens' pixels in all, so a tall, narrow one is shrunk too, keeping its
-  original size for `background-size: auto`, as CSS takes it. Only the newest new background's drawing
-  clears the flag below. If the app ends
-  while loading or drawing a new background (a flag in its settings, set before its pictures load and
-  cleared a few seconds after it's drawn, or as the app is left), the next launch
-  starts with custom CSS off, with a notice, as the CSS comes back with the account and safe mode
-  only hears of the page's process ending. Layers: `url()` pictures from the web (through `ImageFit`'s cache, as they came), `data:`
-  addresses and the bundled web app, with `background-size` (`cover`, `contain`, lengths,
-  percentages), `background-position` and `background-repeat`; and `linear-gradient()`s with colour
-  stops at percentages. Radial and conic gradients, `image-set()`, stops at lengths and blend modes
-  aren't drawn. The background's `visibility` and `opacity` hide or fade its layers. Its `::before`
-  and `::after`, where a theme often puts a wallpaper or an overlay, are read too (patch 0144): their
-  layers, their colour beneath them, and their own opacity, drawn over the box's layers, each over the
-  whole box (a hidden box's can't be measured, and a theme's is nearly always `inset: 0`). The app's
-  wash is drawn over all of them, so a `::after` the page would paint over the wash is beneath it here. Once the app has
-  drawn them, the page's own picture is cleared where the box still shows (a trailer's hole, before the
-  app's colour is drawn: `data-app-page-art`), so it isn't drawn twice. A 4K picture costs about 32 MB,
-  in the app's memory, not the page's. The app menu's report has a "Theme background:" line.
-- **A theme's masks on the backdrop's boxes**
-  (`patches/web/0144-tvos-app-follows-theme-masks-and-page-fades.patch`): the art's frame and each box
-  up to the art's own (`item-backdrop`, `hero-art`, `backdrop-frame`, `hero-corner` and the box in it)
-  are read with `data-tvos-reading` on them, past the bridge's rules that take masks off for the
-  memory. A mask that's upstream's own (its classes', or the artwork background's `--fade-down` and
-  `--fade-side`, compared as WebKit computes them) is left to the app's fades that stand in for it. One
-  a theme took off or replaced takes the app's fade for it off too, and the bridge's 2px and 12rem
-  edges on that box (`data-tvos-bare`), as neither is drawn on other devices then. One a theme set, a
-  single `linear-gradient()`, is drawn over the app's art at its `mask-size` and `mask-position` in its
-  box (`BackdropStage`'s theme masks, multiplied, one view inside the next). A `clip-path: inset()` on
-  one of those boxes, with `round`, comes the same way, as a solid mask on that much of the box with
-  its corners rounded by the largest radius; other `clip-path` shapes aren't followed. `filter`s on the
-  boxes (a theme darkening the backdrop on `hero-art` or `item-backdrop`) are drawn into the picture
-  after its own, outward, as CSS applies them, and their `opacity()` folds into the alpha. Masks are read before the
-  read waits out the art's own fade in, so the edges don't show over new art for that moment. Masks of
-  pictures or several layers, and a gradient repeated smaller than its box, aren't followed.
-- **Art in a pinned box**: an art box a theme makes `position: fixed`, or one inside such a box, is
-  sent as `fixed`, so the app's art stays put as the page scrolls rather than following it; one that's
-  `sticky` is measured again as the page scrolls, as it moves until it sticks.
-- **A theme fading the page**: a finite animation or transition on `[data-ui=page-background]` or in it
-  (a theme fading the page out as a title's trailer plays) is followed frame by frame (`followFades`)
-  by the app's wash, the theme background it draws and the page's colour. The colour fades and hides
-  with that box only while a trailer cuts its hole or a video plays: the rest of the time the Android
-  app paints the root the page's colour beneath it (`html.see-through[data-host='android-app']`), so a
-  theme hiding the box leaves the colour there, and so does this app. An opacity change alone only
-  sets the theme background's alpha. Endless animations aren't followed.
-- **Anchor positioning**: themes that place parts with CSS `anchor()` (a glass pill behind the top
-  tabs, for one) need it in the Apple TV's WebKit, which has it from tvOS 26. On older tvOS those parts
-  are misplaced or missing; nothing the app does changes that.
-- **Cards keep their numbers**: each card in a row has `data-index`, its place from 0, which a
-  "Top 10" numbering theme can match (`[data-index]`) as well as `:nth-child`.
-- **Community CSS versions**: the community site is told the Android release the web code ships in
-  (`android-v0.19.1` at the pinned commit, read from its `.release-please-manifest.json` by
-  `scripts/fetch-web.sh` into the build's `APP_VERSION`,
-  `patches/web/0141-tvos-community-site-gets-the-android-release.patch`), not this app's own version,
-  which it can't compare with Android's.
-- **A way back from CSS that breaks the page**: the app menu's **Reload without custom CSS** loads the
-  page with `?safe` (`WebApp.safeURL`), which leaves out every theme, community item and the server's
-  CSS. A page that ends three times in a row as it loads is loaded so too, with a notice saying how to
-  turn it back on. The app keeps to it (`safeMode`): every load after, the reloads after the page's
-  process ends included, keeps `?safe`, so a theme that keeps taking the page down isn't switched back
-  on by the next quick end. Only the menu's **Reload**, or resetting the app's data, turns it off.
+The renderer runs in the app's process, so the app's own footprint holds the page too. The app menu's
+report shows it now, its largest since launch, and its size each minute for the last 30 minutes, with
+whether a video was loaded (`MemoryLog`). `scripts/sysmon-watch.py` streams the same footprint from a
+computer, about once a second. The renderer lets go of what it can at a memory warning by itself.
 
 ### Posing as the Android TV app
 
@@ -786,11 +733,11 @@ The web app picks its behaviour from the bridge's `platform`, and only knows `an
 app on a TV (`platform: 'android'`, `tv: true`). That gets the TV layout, remote navigation, the
 Back behaviour and the bundled-player path. It also means:
 
-- Jellyfin lists the device as **AIOStreams Apple TV** (`patches/web/0008-tvos-named-apple-tv.patch`),
+- Jellyfin lists the device as **AIOStreams Apple TV** (`patches/web/0007-tvos-says-it-is-the-apple-tv-app.patch`),
   where the Android TV app is **AIOStreams Android TV**. It's the client name the server sees too
   (`X-AIOStreams-Client`), so a config expression written for Android TV doesn't match it.
-- The bridge also says `appleTv: true` (`patches/web/0007-tvos-hides-settings-it-ignores.patch`),
-  and declares its player's features and settings (`player` in `BridgeScript.swift`), which the page
+- The bridge also says `appleTv: true` (`patches/web/0007-tvos-says-it-is-the-apple-tv-app.patch`),
+  and declares its player's features and settings (`player` in `RendererBridge.swift`), which the page
   shows the player settings by. Those that do nothing here aren't declared, and don't show:
   - The Android app's updates (none here), **Play in the background** (leaving the app pauses the
     video), the mpv.conf editor and its shader files, and **Picture-in-picture**, whose button the
@@ -806,7 +753,7 @@ Back behaviour and the bundled-player path. It also means:
   - **Tunneled playback**.
   - **Engine**.
   - **Cache size**: the player always uses Automatic, and a size picked before is ignored (the app
-    declares no `cache-size` setting in its bridge, `BridgeScript.swift`).
+    declares no `cache-size` setting in its bridge, `RendererBridge.swift`).
   - **Pass surround audio through** and its formats: an Apple TV copies Dolby Digital (Plus) and
     decodes the rest to PCM whatever is asked.
 - Settings → Subtitles' **Brightness over HDR video** (AIOStreams' own setting, kept on this Apple TV
@@ -821,20 +768,19 @@ Back behaviour and the bundled-player path. It also means:
   HDR card with a slider before AIOStreams added the setting, under the same saved key, so a value
   set there carries over if it's one of AIOStreams' choices.
 - Settings → Subtitles has no **Font file** row: tvOS has no files to pick a font from, and the app's
-  player draws in its own fonts (`patches/web/0158-tvos-no-subtitle-font-file-to-pick.patch`). A font
+  player draws in its own fonts (`patches/web/0158-tvos-no-files-to-pick.patch`). A font
   file chosen on another device and synced as the font shows here as the default.
 - Settings → About names the app's version **tvOS app**, and its Credits list AetherEngine as the
   player, with FFmpeg, dav1d, libdovi, LibTrueHD, libzvbi, libass and VideoToolbox, rather than mpv
-  (`patches/web/0010-tvos-about-names-its-engine.patch`). Its **Source code** link opens this
+  (`patches/web/0007-tvos-says-it-is-the-apple-tv-app.patch`). Its **Source code** link opens this
   repository, `mickey2266/AIOStreamsTVOS`, rather than AIOStreams'
-  (`patches/web/0120-tvos-source-code-link-is-the-apps-repo.patch`).
+  (`patches/web/0007-tvos-says-it-is-the-apple-tv-app.patch`).
 - The settings the app adds or words its own way (the About lines above, Object audio and its
   Speakers, (Experimental) Bitstream passthrough and its notes, Apply to styled subtitles too's help,
   Anime upscaling's help, Upscale other video, Upscale 1080p video, Upscale live channels, Dolby Vision profile 7 FEL, HDR10
   tone mapping) are in the languages the web
   app has catalogs for, from the app's own catalog (`src/lib/hosts/shell/tvos-text.ts`,
-  `patches/web/0075-tvos-own-settings-text-translated.patch`, with Vietnamese, which AIOStreams added in
-  December 2026, in `patches/web/0159-tvos-own-settings-text-in-vietnamese.patch`) rather than Weblate's, so upstream's
+  `patches/web/0002-tvos-own-settings-text.patch`, and each later patch adds its own lines) rather than Weblate's, so upstream's
   catalog changes never conflict with it. A language without a line there falls back to British
   English, as the web app does. The translations are machine-made, matched to the terms each
   language's catalog already uses, and unreviewed by native speakers. The app's own screen for a web
@@ -847,21 +793,11 @@ Back behaviour and the bundled-player path. It also means:
   About's links and credits, or Account's configuration page, shows on the app's own screen as a QR
   code for a phone's camera and as text (`LinkScreen`), as a TV has no browser to open it in. Done or
   Menu closes it.
-- **Liquid glass** (Settings → Theme → Glass surface) is offered on the Apple TV, drawn without its
-  bend (`patches/web/0073-tvos-liquid-glass-without-the-bend.patch`). Upstream's liquid glass bends
-  what's behind its edges with an SVG filter in `backdrop-filter`, which only Chromium draws, so it
-  offers the option there alone and draws Frosted glass in its place elsewhere. Here every glass
-  surface (the floating rail, top tabs, corner menu, back button, and with Glass panels on the
-  menus, dialogs and settings cards) takes liquid glass's clearer fill and bright rim over a 10 px
-  blur, lighter than frosted glass's 24 px, and without its grain (`data-flat-liquid` on the root),
-  as the lens that bends liquid glass elsewhere takes most of its blur off; the same on every tvOS
-  version. The
-  docked rail has no glass surface.
 - **Anime upscaling** (Settings → Playback → Video) uses AetherEngine's line-art scaler, Anime4K
   mode A (small), rather than the official app's anime shaders. The page turns it on only for what
   it takes for anime (an AniList, Kitsu, MyAnimeList or AniDB id on the title, its season or its
   show) and tells the app which titles those are (`upscalingAnime`,
-  `patches/web/0038-tvos-says-when-the-video-is-anime.patch`), so only they get the line-art
+  `patches/web/0107-tvos-upscaling.patch`), so only they get the line-art
   scaler; Anime4K is MIT. The engine then upscales SDR video up to 1080p to the display, 10-bit
   included, on its software player, from tvOS 26. It costs about 15.6 ms a frame for 1080p to
   2160p on an A15; over its frame budget it drops its restore pass, then a source below 1080p
@@ -870,16 +806,16 @@ Back behaviour and the bundled-player path. It also means:
   before; the engine's `[Upscale]` log line says why, and the statistics' Upscaling line says what
   it did. Turning it on or off during a video, or with its key, reloads the video where it is. The
   setting's help says so in place of the official app's description of its shaders
-  (`patches/web/0032-tvos-upscaling-help.patch`). **Upscale other video**, a setting of the Apple
+  (`patches/web/0107-tvos-upscaling.patch`). **Upscale other video**, a setting of the Apple
   TV app's own under it (off by default), does the same for everything that isn't anime; trailers
-  are never upscaled (`patches/web/0033-tvos-upscale-other-video.patch`). It takes AetherEngine's
+  are never upscaled (`patches/web/0107-tvos-upscaling.patch`). It takes AetherEngine's
   automatic route: SD (DVDs and the like) gets the Apple TV's super resolution, which cleans up
   compression, then Lanczos-3 to the display, and 720p and other sizes above SD get Lanczos-3 alone,
   which AetherEngine measured far better than super resolution there (AE#1229). An A12 Apple TV,
   which has no super resolution, gets Lanczos-3 alone for SD too, and a stage that keeps running over
   its frame budget drops super resolution and carries on with Lanczos-3. Since AetherEngine 7.82 there
   is no MetalFX stage. **Upscale 1080p video**,
-  another of the app's own under that (off by default, `patches/web/0107-tvos-1080p-and-live-upscaling.patch`),
+  another of the app's own under that (off by default, `patches/web/0107-tvos-upscaling.patch`),
   takes SDR 1080p (anything above 720p up to 1920x1080, cropped rips included) to a 4K display with
   Lanczos-3, which AetherEngine measured at VMAF 94.0 against 85.5 for the Apple TV's own bilinear
   scaling (`upscalesFullHDVideo`). It moves those videos onto the engine's
@@ -897,7 +833,7 @@ Back behaviour and the bundled-player path. It also means:
   a channel's archive, goes by this switch too, read as it opens, and not by Upscale other video,
   Upscale 1080p video or Anime upscaling. It loads as a finished file, not live, which had given it
   those. The page marks one in its load message (a guide programme played as an item,
-  `patches/web/0138-tvos-player-load-says-a-catch-up.patch`), and an Xtream archive's address counts
+  `patches/web/0102-tvos-player-load-says-more.patch`), and an Xtream archive's address counts
   as one too (`LoadRequest.isCatchUp`).
 - A live channel can be rewound and fast forwarded as soon as it plays: the seek bar over its rewind
   window shows once there is a second of it, where it waited for 15 s before. How far back it reaches
@@ -908,9 +844,8 @@ Back behaviour and the bundled-player path. It also means:
   Apple TV keeps less than it asks for, and the seek bar shows what it holds. Off keeps none and shows
   no seek bar, even for a channel whose playlist AVPlayer reads with a window of its own. A change takes
   effect from the next channel tuned to (`AetherPlayer.options`,
-  `patches/web/0127-tvos-live-tv-rewind-setting.patch`). Its text is in the app's own catalog.
-- The player's Chapters list keeps each chapter's picture as a data URL rather than a blob URL,
-  which tvOS's WebKit draws as a broken picture (`patches/web/0031-tvos-chapter-pictures-as-data-urls.patch`).
+  `patches/web/0127-tvos-live-tv-rewind.patch`). Its text is in the app's own catalog.
+- In the player's Chapters list, a picture that takes over 5 s, as while the video buffers, is asked for again once the others are in (`patches/web/0191-tvos-chapter-pictures-given-up-on-asked-again.patch`).
 - With Autoplay next episode on, once the countdown to the next episode (or the playlist's next
   title) comes up, the page names its address, as it does for a player in its own window from the
   start, and the app fetches its first bytes then (AetherEngine's `prewarm`, about 8 MB, held until
@@ -923,36 +858,27 @@ Back behaviour and the bundled-player path. It also means:
   poster would leave the screen, rather than the focus staying where the row's first poster starts
   while the row slides under it (`patches/web/0013-tvos-rows-move-focus.patch`). Keys and a
   gamepad elsewhere keep the page's own behaviour.
-- A keyed move up or down scrolls the page rather than jumping and easing the whole page back as one
-  layer its height, which juddered on an Apple TV even on the settings page
-  (`patches/web/0014-tvos-scrolls-can-skip-layers.patch`). The scroll is WebKit's own smooth scroll
-  (`patches/web/0017-tvos-webkit-smooth-scrolls.patch`): the page's own easing set the scroll
-  position from the page's thread every frame, so any long task there, such as a row's cards
-  mounting, stalled it. `NATIVE_SCROLLS` in `App/Web/BridgeScript.swift` set to `false` goes back to
-  the page's easing. Rows across keep their eased layers.
 - Up and Down scroll a popover that holds only text, such as a biography's or an overview's **More**.
   Focus stays on **More** as it opens, outside the popover, so the step scrolled nothing before
   (`patches/web/0163-tvos-text-popover-scrolls-with-up-and-down.patch`).
-- The home page's library rows start loading a screen before they come into view, and add their
-  cards only once a scroll has stopped, or after 0.7 seconds of a held key
-  (`patches/web/0016-tvos-home-rows-draw-between-scrolls.patch`), rather than all twenty at once in
-  the middle of one.
+- The home page's library rows start loading a screen before they come into view
+  (`patches/web/0016-tvos-home-rows-start-a-screen-ahead.patch`).
 - A library row on Home, and each part of a collection, shows its first 10 titles and a **See all**
   button at the right of its header, which opens the whole list where its name leads: the catalog in
   Discover, or the collection's part. The button has the look of the rows' own actions (Upcoming's
   Calendar, Live TV's All channels), and its text is in the app's own catalog. The row's name is
   skipped by the remote, as upstream has it, and shows no chevron on a TV
-  (`patches/web/0115-tvos-rows-show-ten-and-see-all.patch`).
+  (`patches/web/0116-tvos-home-rows-show-ten-and-see-all.patch`).
 - Moving between Home's rows keeps focus at the same place across the screen: Up or Down lands on the
   poster in the next row that lies in line with the one left, rather than on the row's first poster
   or the one that last had focus there. Down from a row skips the next row's **See all**, which is
   reached by Up from that row's posters. Up straight after a Down that passed rows still loading
   stops at them once they have drawn, rather than going back to where it came from, as it did for
   Continue watching, Next up and Upcoming
-  (`patches/web/0116-tvos-home-rows-keep-position-skip-see-all-and-reach-late-rows.patch`).
+  (`patches/web/0116-tvos-home-rows-show-ten-and-see-all.patch`).
 - Back from a page a link opened, such as a row's See all, goes to the page it was opened from, with
-  its scroll and focus as they were. From past the page's first screen, the first Back still goes to
-  the top. Back stops in the navigation first only for a page opened from the navigation itself
+  its scroll and focus as they were, from anywhere on it. On a page opened from the navigation, Back
+  goes to the page's header first, where it has one, and then into the navigation, as upstream has it
   (`patches/web/0117-tvos-back-from-a-page-a-link-opened-skips-the-navigation.patch`).
 - On such a page, which has no entry of its own in the sidebar, moving into the sidebar lands on the
   entry for the page the link was in, as Home for a Home row's See all, through any further links
@@ -976,19 +902,11 @@ Back behaviour and the bundled-player path. It also means:
   expired, else Back); those screens, and the remote counting as in use from the app's start, are
   upstream's own (`c8d0906`, `e564eec`)
   (`patches/web/0125-tvos-focus-starts-on-the-first-item-once-the-page-has-loaded.patch`).
-- Starting or joining a watch party puts focus on the panel's open tab, People and invite when
-  you're alone and Chat once others are in. The Start a party or Join button goes with the panel's
-  contents as the party comes up, and Radix's focus trap then gave focus to the panel itself, whose
-  ring went round the whole sheet (`patches/web/0136-tvos-watch-party-opens-on-its-tab.patch`).
-- While a channel plays in Live TV's preview, the guide's and the channel list's scrolling no longer
-  makes the page measure the preview's place on every frame of the scroll, which stuttered the rows
-  as Up and Down slid them. The preview is measured again only when what holds it scrolls or
-  resizes (upstream's own since `6630935`).
-  The docked preview's video also goes over the page rather than through a hole cut in it
-  (`patches/web/0124-tvos-docked-preview-video-goes-over-the-page.patch`, the frame's `over`, and
-  `VideoStage`): the hole is a mask on the web view, which had Core Animation draw the whole page off
-  screen again on every frame the guide moved. Trailers in cards, the hero and title pages, which the
-  page draws over, keep the hole, and a dialog over the preview puts the video back under the page.
+- While a channel plays in Live TV's preview, its video shows through a hole the app cuts in the page
+  for it, and goes back under the page while something opens over the preview
+  (`patches/web/0193-tvos-live-tv-preview-video.patch`). Upstream draws it
+  beneath the page through a hole of the page's own, an SVG picture as a mask, which left video covered
+  on the TV, as it did trailers (`patches/web/0185-tvos-trailers-behind-the-page.patch`).
 - In the player, when the controls come back, focus goes to the button or seek bar that had it when they hid, such
   as Subtitles, rather than to Play. Only the controls' own buttons and the seek bar count: after
   picking something in the Subtitles or Audio menu, or in what it opens, focus comes back to that
@@ -1007,10 +925,10 @@ Back behaviour and the bundled-player path. It also means:
 - With **Infuse** as the player (Settings → Playback → Player), the link names the video by its title,
   with the episode for an episode, rather than the file's name:
   `infuse://x-callback-url/play?x-success={returnUrl}&url={encodedUrl}&filename={title}&sub={subtitles}&position={position}`
-  (`patches/web/0019-tvos-infuse-link-names-the-title.patch`). Infuse opens the `aiostreams://` link
+  (`patches/web/0019-tvos-external-players.patch`). Infuse opens the `aiostreams://` link
   in `x-success` when it's done, and the page saves where it stopped.
 - **SenPlayer** and **VidHub** are players to pick there too, with links of the same kind
-  (`patches/web/0020-tvos-senplayer-and-vidhub.patch`):
+  (`patches/web/0019-tvos-external-players.patch`):
   `SenPlayer://x-callback-url/play?x-success={returnUrl}&url={encodedUrl}&sub={subtitles}&name={title}&position={position}`
   and
   `open-vidhub://x-callback-url/play?x-success={returnUrl}&url={encodedUrl}&filename={title}&sub={subtitles}&position={position}`.
@@ -1020,7 +938,7 @@ Back behaviour and the bundled-player path. It also means:
 - AetherEngine always plays. The app answers the page that it plays with ExoPlayer, which like
   AetherEngine plays on the system's decoders, so the page shows ExoPlayer's statistics, filled in
   from the engine. Their Engine line names AetherEngine and its version, which the app sends with
-  the numbers (`patches/web/0009-tvos-stats-name-the-engine.patch`). The **Play with mpv** retry the page offers after a failed load, when a stored
+  the numbers (`patches/web/0007-tvos-says-it-is-the-apple-tv-app.patch`). The **Play with mpv** retry the page offers after a failed load, when a stored
   engine setting isn't Automatic, does nothing.
 - The engine's buffer is always sized as Automatic: it buffers 10 minutes ahead (about 6 GB of an
   80 Mbit/s remux), or as much as a quarter of the free space holds if that's less, so a remux
@@ -1032,32 +950,31 @@ Back behaviour and the bundled-player path. It also means:
 
 | Siri Remote                         | Does                                              |
 | ----------------------------------- | ------------------------------------------------- |
-| Clickpad edges / swipe              | Arrow keys (held edges repeat; a swipe up or down moves one row, or two when it's long; across, it moves as many posters as its length; an edge the swipe starts or ends on adds no arrow of its own; Left from a row's or a grid line's first poster opens the navigation)|
-| Up / Down on a live channel         | A click on the clickpad's top or bottom edge changes channel while the controls are hidden. A swipe up or down shows the controls instead. While they show, a swipe up or down moves along them, and a swipe down hides them only from their bottom, with no control below (`patches/web/0164-tvos-live-swipe-down-hides-controls-only-from-their-bottom.patch`). The app marks a swipe's arrow (`RemoteInput`'s `swipe`, `__aioTV.swiping`) so the page can tell it from a click's (`patches/web/0135-tvos-live-tv-swipes-show-and-hide-the-controls.patch`) |
-| Click                               | Enter (held, the page's hold actions)             |
-| Click on a text field               | The Search page's field: tvOS's search keyboard over the page, typing straight into the field (dictation on the mic button), with the results in sight behind it; Menu or moving off the keys closes it. The Search page opens it on its own as it opens, unless it opens with a search already in it, as Back to a search's results does. The linear keyboard keeps tvOS's full-screen layout over a black backdrop, with the page showing in the space below it. The grid keyboard (Settings → General → Keyboard) sits in a black box at the screen's top right, its keys' width as measured from what tvOS draws, with the page to its left. Every other field, a list's filter included, gets tvOS's full-screen keyboard for a text field of the app's instead, with no alert around it (`FieldKeyboard`), as a form's field does in tvOS's own apps: it shows a password as dots, which the search keyboard can't, a PIN on the number keys, and an email address or a URL on their keyboards; its Done sends the field's form. The app menu's test video link is typed on the search keyboard too |
-| Click in a searchable list          | The pickers with up and down carets, such as Discover's catalog picker: picks the highlighted entry, including the one highlighted as the list opens or after a search; opens the keyboard only when nothing is left to pick |
-| Up from a searchable list's top entry | Opens the keyboard to search (a held Up, or a quick run of presses, stops at the top instead) |
-| Back / Menu                         | The page's Back; twice on Home leaves the app     |
+| Clickpad edges / swipe              | Arrow keys (held edges repeat; a swipe up or down moves one row, or two when it's long; across, it moves as many posters as its length; an edge the swipe starts or ends on adds no arrow of its own; Left from a row's or a grid line's first poster opens the navigation) |
+| Click                               | Enter; on a text field, the renderer's full-screen keyboard |
+| Back / Menu                         | The page's Back; before the page has loaded, leaves the app |
 | Play/Pause                          | Play/Pause                                        |
-| **Hold Play/Pause (1 s)**           | App menu: the app's diagnostics (move left onto them, then swipe or click up and down to scroll), open them on a phone as a text file, play a test video from a link, reload, switch the source connection, turn the Dolby primer on or off, or reset the app's data |
+| **Hold Play/Pause (1 s)**           | App menu: the app's diagnostics (move left onto them, then swipe or click up and down to scroll), open them on a phone as a text file, play a test video from a link, switch the source connection, turn the Dolby primer on or off, or reset the app's data |
 | Siri: "go to 30 minutes", "skip ahead 2 minutes" | Seeks or skips the video, by as much as was asked for (10 seconds when tvOS gives no length), and plays it from where it lands, whether it played or was paused before. The app no longer pauses the video when tvOS draws over it (Siri, Control Center), only when the app goes to the Home screen or another app |
 
 ## Saved data
 
-tvOS can drop a web view's stored data between launches, and with it the page's sign-in. The app
-keeps a copy of the page's localStorage in its own settings (about 350,000 characters at most,
-values over 100,000 left out), puts back what is missing as the page starts, and hears of every
-change (`WebStorage`). A value it has no room for leaves the one it had, so a full copy never loses
-the sign-in or the settings by their being written again. The page's copies of community and URL
-CSS items (`aiostreams-web-css:<hash>`), which a few large themes could fill it with, only take the
-room that's left, and any other value pushes them out first; the page fetches them again where it
-can. **Reset the app's data** in the app menu clears both, then loads the page again.
+The renderer keeps the page's storage in the app's Caches folder, which tvOS can empty when it runs
+short of space, and with it the page's sign-in. So it keeps a copy in the app's own settings too, and starts from
+that when the folder is empty. The copy is 400 KB at most: past that, the longest values are left out of it.
+
+Earlier versions of the app kept a copy of their own. The first launch after one hands it to the page, over what an
+older renderer page held if a WebKit build wrote it, so you stay signed in, and then deletes it (`StorageHandover`).
+The app menu's report shows how many keys were handed over at this launch.
+
+**Reset the app's data** in the app menu clears the page's storage, and the renderer's copy with it. Close the
+app and open it again afterwards: the renderer shows one page a launch.
 
 ## External players
 
-Settings → Playback → Player lists Infuse, VLC and Outplayer (the app reports an iPad user agent so
-the page offers the iOS presets), or a custom link. Play opens the link with `UIApplication.open`.
+Settings → Playback → Player lists Infuse, VLC and Outplayer (the page offers the iOS presets on an
+Apple TV, `patches/web/0019-tvos-external-players.patch`, as the renderer's user agent
+says Apple TV), or a custom link. Play opens the link with `UIApplication.open`.
 Infuse's `x-success` callback, `aiostreams://return/item/…`, comes back to this app, which hands it
 to the page; the page saves where you stopped.
 
@@ -1070,10 +987,10 @@ attaches it as an artifact, whether from a push to `main`, a pull request or a r
 Run workflow, on any branch), and a `v*` tag also publishes a release of its own. Sign it with your own Apple ID using a sideloading tool that
 handles Apple TV; with a free Apple ID the signature lasts 7 days, with a paid account a year.
 
-Its first step compiles the bridge script's JavaScript (`node scripts/check-bridge.mjs`), so a
-syntax error there fails the build rather than the app: WebKit runs that script before the page,
-and one error stops all of it, which leaves the page signed out, laid out as a browser and deaf to
-the remote. Run it locally after editing `App/Web/BridgeScript.swift`.
+Its first step compiles the bridge's JavaScript (`node scripts/check-bridge.mjs`), so a syntax
+error there fails the build rather than the app: the renderer runs that script before the page, and
+one error stops all of it, which leaves the page signed out and deaf to Back. Run it locally after
+editing `App/Web/RendererBridge.swift`.
 
 ### Sideloading source
 
@@ -1121,10 +1038,7 @@ own, or it takes the engine's symbols.
 `AIOSTREAMS_DIR=/path/to/AIOStreams bash scripts/fetch-web.sh` builds from a checkout you already have
 instead, and `AIOSTREAMS_REF=<branch, tag or commit>` picks what to fetch (by default `7cde9051`, AIOStreams' `main` on 2026-12-23 (2.39.2), with the apps' torrent and usenet engine at v1.2.12, the commit the patches are made against; the build workflow takes the same unless run by hand with another). The script applies the patches in
 `patches/web/` for the build and takes them out again after it, so that repo is left as it was;
-`AIOSTREAMS_PATCHES=0` builds without them. A collection
-without landscape art, and each server's card, get their blurred wash drawn once on a tiny canvas
-instead of through a CSS blur, which the TV would otherwise draw again on every frame anything over it
-moves. The rest are described above: the 1920-pixel artwork limit (Memory), and the TV's names,
+`AIOSTREAMS_PATCHES=0` builds without them. They are described above: the TV's names,
 hidden settings, focus, scrolling and home rows (Posing as the Android TV app). A patch that no longer applies
 to AIOStreams stops the build and is named, to be redone against the new code. The app menu shows the
 web app's commit and how many patches it was built with. Safari's Develop menu on a Mac can inspect
@@ -1134,10 +1048,10 @@ the page.
 
 | Folder         | What it holds                                                          |
 | -------------- | ---------------------------------------------------------------------- |
-| `App/Web`      | The WKWebView wrapper and scheme handler, the bridge script, storage   |
+| `App/Web`      | The renderer's view, the bridge, the copy of the page's storage        |
 | `App/Bridge`   | JSON helpers                                                           |
 | `App/Player`   | AetherEngine, the audio session, the player messages, subtitles, seek-bar thumbnails, Now Playing and remote commands, YouTube trailers |
-| `App/Input`    | The window that takes the remote, the keys it becomes, the keyboard    |
+| `App/Input`    | The keyboard for the app menu's test video link                        |
 | `App/Fonts`    | Comic Neue and Dancing Script (SIL Open Font License), for the page's Casual and Cursive subtitle fonts, which tvOS doesn't have |
 | `App/Support`  | Identity, folders, the mpv.conf note, the app menu, the app's own answers, the Top Shelf list |
 | `TopShelf`     | The Top Shelf extension: Continue Watching and Next Up                 |
@@ -1161,4 +1075,6 @@ statically from `Engine/`, is AGPL-3.0-only, apart from its `yenc` and `gf16` cr
 crates.io crates it builds with are each listed in the app's Licences list with their own licence,
 from `App/Support/EngineLicences.swift`, which `scripts/engine-licences.py` writes from
 `Engine/Cargo.lock` (`cargo metadata`, or `--crates-io` without cargo); run it again after the lock
-changes. The web app is AIOStreams', under its licence.
+changes. AIOStreams' renderer, embedded as `Renderer.xcframework`, is AGPL-3.0-only; it and what it's
+built with are listed in the app's Licences list from the release's `renderer-licenses.json`. The web
+app is AIOStreams', under its licence.

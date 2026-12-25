@@ -2,52 +2,35 @@ import AetherHost
 import UIKit
 
 /**
- * AetherEngine's video beneath, its subtitles over it, the web app over both,
- * and the bridge between them. The web side follows the working
- * aiostreams-tvos project: a WKWebView loaded at runtime, given the whole
- * screen, focused so the page's focus ring shows, and the remote taken at the
- * window and handed to the page as keys.
+ * AetherEngine's video beneath, its subtitles over it, the page over both in AIOStreams' renderer
+ * (RendererPage), see-through where the page draws nothing, and the bridge between them (RendererBridge).
+ * The arrows reach the page through tvOS's focus, which the renderer's focus grid follows; the other
+ * presses are handed to it here.
  */
-final class MainViewController: UIViewController, RemoteReceiver {
+final class MainViewController: UIViewController, PressWatcher {
     private let videoView = AetherPlayerView(frame: .zero)
     private let subtitleView = SubtitleOverlay(frame: .zero)
     /// The two above, full screen or where the page's mini player and trailer previews put them.
     private lazy var stage = VideoStage(video: videoView, subtitles: subtitleView)
-    /// The hero's or a title page's backdrop at 4K, beneath the page (`tvos-backdrop`, BackdropStage).
-    private let backdrop = BackdropStage()
-    /// "Background from artwork"'s wash, beneath the backdrop (`tvos-wash`, WashStage).
-    private let wash = WashStage()
-    /// A theme's picture or gradient behind the page, beneath the wash (`tvos-page-art`, PageArtStage).
-    private let pageArt = PageArtStage()
-    /// A trailer's shades, a title page's and the hero's, over the trailer and under the page (`tvos-shades`, ShadeStage).
-    private let shades = ShadeStage()
-    private var web: AIOWebView?
+    private var page: RendererPage?
     private let status = UILabel()
     private var engine: AetherPlayer?
     private var player: PlayerChannel?
     private var pip: PictureInPicture?
-    private let input = RemoteInput()
-    private let storage = WebStorage()
     /// The page has said hello, so it takes Back.
     private var connected = false
     /// `aiostreams://` links, held until the page listens for them.
     private var links: [String] = []
     private var linksReady = false
-    /// A held key's repeat the page hasn't finished with.
-    private var repeatInFlight = false
     /// The page's latest errors (`web-error`), for the app menu.
     private var pageErrors: [String] = []
     private static let keptPageErrors = 8
-    /// The page's garbage collected once its moves between pages settle (`collectPageGarbage`).
-    private var collectTimer: Timer?
-    private var lastCollected = Date.distantPast
-    /// After the last move, so a run of moves isn't held up by a collection's pause.
-    private static let collectAfterMove: TimeInterval = 3
-    private static let collectAtMostEvery: TimeInterval = 10
     /// A newer release found as the app launched (UpdateCheck), until it's offered; and whether the page has loaded since.
     private var updateFound: String?
     private var updateChecked = false
     private var pageReady = false
+    /// Play/Pause held for the app menu.
+    private var holdingPlayPause: Timer?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -66,22 +49,6 @@ final class MainViewController: UIViewController, RemoteReceiver {
         stage.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(stage.view)
         stage.pictureInPicture = { [weak self] in self?.pip?.active == true }
-        // Beneath the video too: a trailer plays only while the backdrop is put away.
-        view.insertSubview(backdrop.view, at: 0)
-        backdrop.reply = { [weak self] in self?.sendToPage($0) }
-        // A new title's wash changes with its art, not before it (WashStage's `hold`).
-        backdrop.artShown = { [weak self] in self?.wash.artReady() }
-        wash.waitForArt = { [weak self] in self?.backdrop.awaitingArt ?? false }
-        // Beneath everything: the page's background, which it stands in for.
-        wash.view.frame = view.bounds
-        wash.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.insertSubview(wash.view, at: 0)
-        wash.reply = { [weak self] in self?.sendToPage($0) }
-        // Beneath the wash: a theme's background behind the page, which the wash is drawn over there.
-        pageArt.view.frame = view.bounds
-        pageArt.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.insertSubview(pageArt.view, at: 0)
-        pageArt.reply = { [weak self] in self?.sendToPage($0) }
 
         status.frame = view.bounds.insetBy(dx: 160, dy: 160)
         status.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -94,93 +61,83 @@ final class MainViewController: UIViewController, RemoteReceiver {
             view.addSubview(status)
             return showStatus("The web app is missing from this build. Run scripts/fetch-web.sh, then build again.")
         }
-        let web = AIOWebView(frame: view.bounds, scheme: WebApp.scheme, root: root)
-        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(web)
-        view.addSubview(status)
-        self.web = web
-        // Just under the page, over the video beneath it.
-        shades.view.frame = view.bounds
-        shades.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.insertSubview(shades.view, belowSubview: web)
-        shades.reply = { [weak self] in self?.sendToPage($0) }
-        stage.shades = shades.view
-        stage.web = web
-        backdrop.web = web
-        backdrop.scrollView = web.scrollView
-        pageArt.scrollView = web.scrollView
-        shades.scrollView = web.scrollView
-        guard web.available else {
-            return showStatus("This version of tvOS has no web engine the app can use.")
-        }
-        web.userAgent = Identity.userAgent
-        web.onMessage = { [weak self] in self?.receive($0) }
-        web.onLoadFinished = { [weak self] in
-            self?.status.isHidden = true
-            self?.web?.focusPage()
-        }
-        web.onLoadFailed = { [weak self] error in
-            self?.connected = false
-            self?.showStatus("The page couldn't load.\n\(error)\n\nHold Play/Pause for options.")
-        }
-        web.onProcessEnded = { [weak self] url, reason in
-            self?.pageEnded(at: url, reason: reason)
-        }
-        web.onResponsiveness = { [weak self] responsive in
-            MemoryLog.pageResponsive(responsive, playing: self?.player?.playing == true)
-        }
-        MemoryLog.webMB = { [weak web] in
-            guard let mb = web?.webProcessMB, mb >= 0 else { return nil }
-            return mb
-        }
-        MemoryLog.gpuMB = { [weak web] in
-            guard let mb = web?.gpuProcessMB, mb >= 0 else { return nil }
-            return mb
-        }
-        MemoryLog.routes = { [weak web] in (web?.webProcessRoute, web?.gpuProcessRoute) }
+        setUpPage(root: root)
+        MemoryLog.doing = { [weak self] in self?.player?.playing == true ? "a video loaded" : "" }
         MemoryLog.startSampling()
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            // Delivered on the main queue.
+            // Delivered on the main queue. The renderer lets go of what it can by itself.
             MainActor.assumeIsolated {
                 MemoryLog.warning(playing: self?.player?.playing == true)
-                // tvOS is short of memory, and the page's process is the most likely to be ended: its
-                // artwork near the screen only, until it's scrolled back to.
-                self?.callTV("trim()")
-                // The app's own decoded art kept for coming back to, 4K each: all but what shows.
-                self?.backdrop.trim()
-                self?.pageArt.trim()
             }
         }
-        web.onOpenURL = { [weak self] in self?.open($0) }
-        web.onServed = { path, status, _ in
-            if status != 200 { NSLog("[web] %ld for %@", status, path) }
-        }
-        web.thumbnailAtPath = { ThumbnailStore.image($0) }
-        web.fitImage = { source, width, blur, done in ImageFit.fit(source, width: width, blur: blur, done: done) }
-        web.washImage = { source, done in ArtWash.make(source) { done($0?.png, $0?.tint, $0?.panel) } }
-        web.fetchFont = { source, done in SubtitleFontFile.fetch(source) { done($0, $1) } }
         // The subtitle font kept at an earlier launch, registered again before anything plays.
         SubtitleFontFile.shared.restore()
 
         startPlayer()
-        setUpInput()
-        // The app itself ended last time as it drew a theme's background (PageArtStage): custom CSS comes
-        // back with the account on every launch, so it would again. This launch starts with it off.
-        if PageArtStage.endedWhileDrawing() {
-            safeMode = true
-            safeNoticeDue = true
-            safeNoticeAfterCrash = true
-        }
-        loadPage()
-        // Once a launch: not as the app comes back from the background, nor as the page loads again.
+        startPage()
+        // Once a launch: not as the app comes back from the background.
         UpdateCheck.newer(than: Identity.version) { [weak self] version in
             guard let self else { return }
             self.updateFound = version
             self.updateChecked = true
             self.offerUpdate()
         }
+    }
+
+    private func setUpPage(root: URL) {
+        let page = RendererPage(root: root)
+        page.view.frame = view.bounds
+        page.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(page.view)
+        view.addSubview(status)
+        self.page = page
+        setUpInput()
+        stage.page = page.view
+        stage.cut = { [weak page] hole, top, bottom in page?.cut(hole, top: top, bottom: bottom) }
+        page.onMessage = { [weak self] in self?.receive($0) }
+        page.onOpenLink = { [weak self] in self?.open($0) }
+        page.onFailed = { [weak self] reason in
+            self?.connected = false
+            CustomCSS.settled()
+            self?.showStatus("The renderer can't show the page.\n\(reason)\n\nHold Play/Pause for options.")
+        }
+    }
+
+    /// The page, once a launch: the renderer shows one page for the life of its view.
+    private func startPage() {
+        guard let page, !page.started else { return }
+        connected = false
+        linksReady = false
+        status.isHidden = true
+        cssNoticeDue = CustomCSS.begin()
+        cssOff = CustomCSS.off
+        page.start(startScript: RendererBridge.make(
+            version: "\(Identity.version)-tvos",
+            device: Identity.device,
+            deviceId: Identity.deviceId,
+            hours24: Identity.hours24,
+            handover: StorageHandover.take(for: RendererBridge.origin)
+        ), customCSS: !cssOff)
+        focusPage()
+    }
+
+    /// This launch's page started with custom CSS off (CustomCSS).
+    private var cssOff = false
+    /// It's off as the last launch ended while its page started: said once this one is up.
+    private var cssNoticeDue = false
+
+    override var preferredFocusEnvironments: [UIFocusEnvironment] {
+        if let searchScreen { return [searchKeysActive ? searchScreen.controller : searchHold] }
+        if let page { return [page.view] }
+        return super.preferredFocusEnvironments
+    }
+
+    /// Focus back on the page, as something the app showed over it closes.
+    private func focusPage() {
+        setNeedsFocusUpdate()
+        updateFocusIfNeeded()
     }
 
     /**
@@ -196,125 +153,114 @@ final class MainViewController: UIViewController, RemoteReceiver {
             bottom: -(safe.bottom - added.bottom), right: -(safe.right - added.right)
         )
         if added != cancel { additionalSafeAreaInsets = cancel }
+        restoreSafeArea()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        placeSearchScreen()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        web?.focusPage()
+        focusPage()
+    }
+
+    // MARK: Remote
+
+    /*
+     * The presses that reach the app past the renderer's view. Menu goes to the page as Back, or leaves the
+     * app before the page has said hello; Play/Pause held opens the app menu; an arrow the window didn't take
+     * for the page (`steers`) goes on to tvOS's focus; the rest go to the page as keys.
+     */
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard let page, !isCovered else { return super.pressesBegan(presses, with: event) }
+        var rest = Set<UIPress>()
+        for press in presses {
+            pagePresses[press.type] = press
+            switch press.type {
+            case .menu:
+                continue
+            case .upArrow, .downArrow, .leftArrow, .rightArrow:
+                rest.insert(press)
+            case .playPause:
+                holdingPlayPause?.invalidate()
+                holdingPlayPause = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.holdingPlayPause = nil
+                        self?.showAppMenu()
+                    }
+                }
+                if !page.take(press, isDown: true) { rest.insert(press) }
+            default:
+                if !page.take(press, isDown: true) { rest.insert(press) }
+            }
+        }
+        if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard let page else { return super.pressesEnded(presses, with: event) }
+        var rest = Set<UIPress>()
+        for press in presses {
+            // One that began on a keyboard or a menu over the page ends there too, even with that gone by now.
+            guard pagePresses.removeValue(forKey: press.type) != nil else {
+                rest.insert(press)
+                continue
+            }
+            switch press.type {
+            case .menu:
+                // Back in the Search page's results or sidebar: back to its keys. The page says so (RendererBridge).
+                if searchScreen != nil, !searchKeysActive {
+                    callTV("searchToKeys()")
+                } else if connected {
+                    sendToPage(["type": "back"])
+                } else {
+                    leaveApp()
+                }
+            case .upArrow, .downArrow, .leftArrow, .rightArrow:
+                rest.insert(press)
+            case .playPause:
+                holdingPlayPause?.invalidate()
+                holdingPlayPause = nil
+                if !page.take(press, isDown: false) { rest.insert(press) }
+            default:
+                if !page.take(press, isDown: false) { rest.insert(press) }
+            }
+        }
+        if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard let page else { return super.pressesCancelled(presses, with: event) }
+        holdingPlayPause?.invalidate()
+        holdingPlayPause = nil
+        for press in presses where pagePresses.removeValue(forKey: press.type) != nil && press.type != .menu {
+            _ = page.take(press, isDown: false)
+        }
+        super.pressesCancelled(presses, with: event)
+    }
+
+    /// The presses that began on the page and haven't ended.
+    private var pagePresses: [UIPress.PressType: UIPress] = [:]
+
+    /**
+     * Something of the app's or tvOS's is over the page, or the Search page's keys have the remote. What that doesn't
+     * use of a press comes on here, as this is the next responder of what it presents: each OK on the keyboard over a
+     * searchable list was Enter to the page too, which picked the first result as soon as a search had one.
+     */
+    private var isCovered: Bool { presentedViewController != nil || (searchScreen != nil && searchKeysActive) }
+
+    /// Before something covers the page: what is held on it is let go, as its end may not come here, and the renderer
+    /// would go on repeating it.
+    private func releasePagePresses() {
+        holdingPlayPause?.invalidate()
+        holdingPlayPause = nil
+        for (type, press) in pagePresses where type != .menu { _ = page?.take(press, isDown: false) }
+        pagePresses.removeAll()
     }
 
     // MARK: Page
-
-    /**
-     * The bridge script carries the app's copy of the page's storage, so it's made fresh for each load,
-     * a reload after the page's process ended included. `url` is where the page was, if it's one of the app's.
-     */
-    /**
-     * Custom CSS is off until the user turns it back on (`WebApp.safeURL`): set by the menu's Reload
-     * without custom CSS and by a page that kept ending as it loaded. Every load from the start then
-     * keeps it off, the reloads after the page's process ends included, so a theme that keeps taking
-     * the page down isn't switched back on by the next quick end. Only the menu's Reload, or resetting
-     * the app's data, clears it.
-     */
-    private var safeMode = false
-
-    /**
-     * Custom CSS on the layers the app draws that it can't follow, by layer (`tvos-css-unfollowed`,
-     * patches/web/0155): a theme's `radial-gradient()` background, a `clip-path` shape on the backdrop.
-     * Nil until this page has said; cleared as a page loads.
-     */
-    private var cssUnfollowed: [String: [String]]?
-
-    private func loadPage(at url: URL? = nil) {
-        guard let web else { return }
-        connected = false
-        linksReady = false
-        cssUnfollowed = nil
-        // No text while it loads, only the black screen; a notice from the last load goes.
-        status.isHidden = true
-        web.setStartScript(BridgeScript.make(
-            version: "\(Identity.version)-tvos",
-            device: Identity.device,
-            deviceId: Identity.deviceId,
-            hours24: Identity.hours24,
-            storage: storage.json,
-            // The page loading now is the one whose storage writes count, from here on.
-            load: storage.begin()
-        ))
-        var ours = url.flatMap { $0.scheme?.lowercased() == WebApp.scheme ? $0 : nil }
-        // In safe mode a page loaded again where it was keeps custom CSS off too, `?safe` added if its
-        // address had lost it.
-        if safeMode, let address = ours, var parts = URLComponents(url: address, resolvingAgainstBaseURL: false),
-           !(parts.queryItems ?? []).contains(where: { $0.name == "safe" }) {
-            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "safe", value: nil)]
-            ours = parts.url ?? WebApp.safeURL
-        }
-        // `loadURL:` in Objective-C; Swift names it `load(_:)`.
-        web.load(ours ?? (safeMode ? WebApp.safeURL : WebApp.startURL))
-    }
-
-    /// When the page's process last ended, newest last, to tell a page that ends again as it loads.
-    private var pageEnds: [Date] = []
-    /// An end this soon after the last one counts as the page failing as it loads.
-    private static let quickEnd: TimeInterval = 30
-    /// How long a third quick end in a row waits before loading home again.
-    private static let retryDelay: TimeInterval = 5
-    /// The page is loading again with custom CSS off after ending as it loaded: said so once it's up
-    /// (`hello` hides the status as the page connects, so it waits for that).
-    private var safeNoticeDue = false
-    /// The notice is for the app having ended as it drew a theme's background, not the page's ends.
-    private var safeNoticeAfterCrash = false
-
-    /**
-     * The page's process ended. It loads again where it was; ended again within `quickEnd`, it
-     * loads at the start, as the page it was on may be what takes it to its limit as it loads (a
-     * Jetsam report showed 13 ends in 26 s). A third quick end in a row waits `retryDelay` and
-     * loads home again with custom CSS off, so the reloads don't come back to back; only that one
-     * shows a notice, as the user's theme goes with it.
-     */
-    private func pageEnded(at url: URL?, reason: AIOPageEnd) {
-        // The page that set a frame is gone: the video fills the screen and the page is whole again.
-        stage.place(nil)
-        backdrop.reset()
-        wash.reset()
-        pageArt.reset()
-        shades.reset()
-        let now = Date()
-        pageEnds = pageEnds.filter { now.timeIntervalSince($0) < 10 * Self.quickEnd } + [now]
-        var quick = 0
-        for (earlier, later) in zip(pageEnds.dropLast(), pageEnds.dropFirst()).reversed() {
-            guard later.timeIntervalSince(earlier) < Self.quickEnd else { break }
-            quick += 1
-        }
-        let place = url.map { u in
-            u.path + (u.query.map { "?\($0)" } ?? "") + (u.fragment.map { "#\($0)" } ?? "")
-        }
-        MemoryLog.pageEnded(playing: player?.playing == true, reason: reason, at: place)
-        // No notice: the end and its cause go to the memory log, which the app's log share carries.
-        switch quick {
-        case 0:
-            loadPage(at: url)
-        case 1:
-            loadPage()
-        default:
-            // Still ending as it loads at home: wait a moment, so tvOS can free memory, and try home again,
-            // with custom CSS off this time (`WebApp.safeURL`): a heavy theme, full of blurs and masks, can be
-            // what takes the page to its limit, and the user has no other way to turn it off. Said so on
-            // screen, as the theme is gone until the next reload (the app menu's Reload brings it back).
-            pageEnds = []
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryDelay) { [weak self] in
-                guard let self else { return }
-                // Said once, as it goes off; later loads in safe mode stay quiet.
-                if !self.safeMode { self.safeNoticeDue = true }
-                self.safeMode = true
-                self.loadPage()
-            }
-        }
-    }
 
     private func showStatus(_ text: String) {
         status.text = text
@@ -322,9 +268,9 @@ final class MainViewController: UIViewController, RemoteReceiver {
     }
 
     /// A notice that clears itself.
-    private func flashStatus(_ text: String) {
+    private func flashStatus(_ text: String, seconds: TimeInterval = 4) {
         showStatus(text)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             if self?.status.text == text { self?.status.isHidden = true }
         }
     }
@@ -336,7 +282,16 @@ final class MainViewController: UIViewController, RemoteReceiver {
 
     /// A message already in JSON, such as the engine's.
     private func sendToPage(json: String) {
-        web?.evaluateJavaScript("window.__aioReceive&&window.__aioReceive(\(json))")
+        page?.evaluate("window.__aioReceive&&window.__aioReceive(\(json))")
+    }
+
+    /// Calls `window.__aioTV.<call>` in the page (RendererBridge), where the bridge has it.
+    private func callTV(_ call: String) {
+        page?.evaluate("window.__aioTV&&window.__aioTV.\(call)")
+    }
+
+    private func jsString(_ text: String) -> String {
+        JSON.string([text]).map { String($0.dropFirst().dropLast()) } ?? "\"\""
     }
 
     /// What the page was last told about the player's picture-in-picture button.
@@ -348,14 +303,6 @@ final class MainViewController: UIViewController, RemoteReceiver {
         guard offered != pipButtonShown else { return }
         pipButtonShown = offered
         callTV("pip(\(offered))")
-    }
-
-    private func callTV(_ call: String) {
-        web?.evaluateJavaScript("window.__aioTV&&window.__aioTV.\(call)")
-    }
-
-    private func jsString(_ text: String) -> String {
-        JSON.string([text]).map { String($0.dropFirst().dropLast()) } ?? "\"\""
     }
 
     // MARK: Player
@@ -380,7 +327,7 @@ final class MainViewController: UIViewController, RemoteReceiver {
             pip.failed = { [weak self] in self?.flashStatus($0) }
             pip.window = { [weak self] in self?.view.window }
             pip.ended = { [weak self] in
-                self?.web?.focusPage()
+                self?.focusPage()
                 self?.updatePipButton()
                 // A frame the page set meanwhile shows again, with its hole.
                 self?.stage.refresh()
@@ -394,55 +341,6 @@ final class MainViewController: UIViewController, RemoteReceiver {
         }
     }
 
-    // MARK: Remote
-
-    var takesRemote: Bool { presentedViewController == nil && web?.available == true }
-
-    func remotePress(_ press: UIPress) {
-        input.press(press)
-    }
-
-    func remoteTouches(_ touches: Set<UITouch>) {
-        input.touches(touches)
-    }
-
-    func ownsPress(_ press: UIPress) -> Bool {
-        input.owns(press)
-    }
-
-    /// Anything the app opens over the page (the search keyboard, the app menu, alerts) takes the
-    /// remote from it: a held arrow stops repeating into the page underneath first.
-    override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool,
-                          completion: (() -> Void)? = nil) {
-        input.interrupt()
-        super.present(viewControllerToPresent, animated: flag, completion: completion)
-    }
-
-    private func setUpInput() {
-        input.keyDown = { [weak self] key, repeated, swipe in
-            guard let self else { return }
-            let call = "window.__aioTV&&window.__aioTV.down(\(self.jsString(key)),\(repeated),\(swipe))"
-            guard repeated else {
-                self.web?.evaluateJavaScript(call)
-                return
-            }
-            // A held key repeats at the page's pace: while the page is still on the last repeat (laying out
-            // a new row, say), the next is dropped rather than queued, so focus doesn't run on in a burst.
-            guard !self.repeatInFlight, let web = self.web else { return }
-            self.repeatInFlight = true
-            web.evaluateJavaScript(call) { [weak self] in self?.repeatInFlight = false }
-        }
-        input.keyUp = { [weak self] key in
-            guard let self else { return }
-            self.callTV("up(\(self.jsString(key)))")
-        }
-        input.back = { [weak self] in
-            guard let self else { return }
-            if self.connected { self.sendToPage(["type": "back"]) } else { self.leaveApp() }
-        }
-        input.menu = { [weak self] in self?.showAppMenu() }
-    }
-
     private func leaveApp() {
         player?.change(Change(paused: true))
         suspendApp()
@@ -451,28 +349,28 @@ final class MainViewController: UIViewController, RemoteReceiver {
     // MARK: The app's own screens
 
     /**
-     * The app menu's report: the app's state and its logs (the page's errors, the art it draws, the
-     * video and its sound, the engine's and the player's logs, memory, Top Shelf). The menu shows it,
-     * Open the log on a phone serves it, and the page's diagnostics send it with a problem report.
+     * The app menu's report: the app's state and its logs (the page's errors, the renderer's log, the video
+     * and its sound, the engine's and the player's logs, memory, Top Shelf). The menu shows it, Open the log
+     * on a phone serves it, and the page's diagnostics send it with a problem report.
      */
     private func appReport() -> String {
         // In steps: as one expression, the compiler gives up type-checking it.
         var lines: [String] = [
             "App commit: \(WebApp.appCommit)",
-            "App \(Identity.version) · web app \(WebApp.commit) · \(storage.keyCount) saved keys", "",
+            "App \(Identity.version) · web app \(WebApp.commit)",
+            "Saved data from an earlier version: \(storageHandedOver)", "",
         ]
         if !pageErrors.isEmpty {
             lines.append("Page errors, newest last:")
             lines += pageErrors
             lines.append("")
         }
-        // What the app draws beneath the page now, beside the page's marks in the memory lines below.
-        lines.append("Backdrop: \(backdrop.summary)")
-        // How the wash is drawn, and the look custom CSS gave it (patches/web/0139).
-        lines.append("Wash: \(wash.summary)")
-        lines.append("Theme background: \(pageArt.summary)")
-        lines.append("Trailer shades: \(shades.summary)")
-        lines.append("Custom CSS not followed: \(cssUnfollowedSummary)")
+        if let page {
+            lines.append("Page: AIOStreams' renderer, \(page.summary)\(cssOff ? "; custom CSS off" : "")")
+            let tail = RendererLog.tail(15)
+            if !tail.isEmpty { lines += ["Renderer log, newest last:"] + tail.map { "  " + $0 } }
+            lines.append("")
+        }
         lines.append("Video: \(stage.summary), \(videoView.isHidden ? "video view hidden" : "video view shown")")
         lines.append("")
         lines += AppAnswers.videoLines(player: engine, window: view.window)
@@ -489,20 +387,18 @@ final class MainViewController: UIViewController, RemoteReceiver {
         let report = appReport()
         let held = AetherPlayer.heldSourceConnection
         let priming = AudioOutput.primerEnabled
+        let withoutCSS = CustomCSS.off
         let menu = AppMenu(title: "AIOStreams", text: report, actions: [
             AppMenu.Action(title: "Open the log on a phone…", destructive: false) { [weak self] in
                 self?.shareLog(report)
             },
             AppMenu.Action(title: "Play a test video…", destructive: false) { [weak self] in self?.askTestVideo() },
-            // With custom CSS back on, if safe mode had turned it off.
-            AppMenu.Action(title: "Reload", destructive: false) { [weak self] in
-                self?.safeMode = false
-                self?.loadPage()
-            },
-            // Every theme, community CSS item and the server's CSS off until Reload (`safeMode`).
-            AppMenu.Action(title: "Reload without custom CSS", destructive: false) { [weak self] in
-                self?.safeMode = true
-                self?.loadPage()
+            // The page reads it as it starts, once a launch.
+            AppMenu.Action(title: withoutCSS ? "Turn custom CSS back on" : "Turn off custom CSS", destructive: false) {
+                [weak self] in
+                CustomCSS.off = !withoutCSS
+                self?.flashStatus("Custom CSS is \(withoutCSS ? "on" : "off") from the next launch. "
+                    + "Close the app and open it again.")
             },
             AppMenu.Action(title: held ? "Use ranged source requests" : "Hold one source connection", destructive: false) {
                 [weak self] in
@@ -522,7 +418,7 @@ final class MainViewController: UIViewController, RemoteReceiver {
             AppMenu.Action(title: "Close", destructive: false) {},
         ])
         // However it closed: an action, Close or Menu.
-        menu.closed = { [weak self] in self?.web?.focusPage() }
+        menu.closed = { [weak self] in self?.focusPage() }
         present(menu, animated: true)
     }
 
@@ -536,7 +432,7 @@ final class MainViewController: UIViewController, RemoteReceiver {
     private func shareLog(_ report: String) {
         guard presentedViewController == nil else { return }
         let screen = LogShareScreen(text: reportHeader() + "\n\n" + report + "\n")
-        screen.closed = { [weak self] in self?.web?.focusPage() }
+        screen.closed = { [weak self] in self?.focusPage() }
         present(screen, animated: true)
     }
 
@@ -568,128 +464,44 @@ final class MainViewController: UIViewController, RemoteReceiver {
             })
         }
         alert.addAction(UIAlertAction(title: text.ok, style: .cancel) { [weak self] _ in
-            self?.web?.focusPage()
+            self?.focusPage()
         })
         present(alert, animated: true)
     }
 
+    /**
+     * Signs out and forgets the servers and settings: the app's copy of the page's storage, the page's own
+     * storage, and what the torrent and usenet engine kept. The renderer shows one page a launch, so the
+     * page starts again empty at the next launch, which the notice asks for.
+     */
     private func confirmReset() {
         let confirm = UIAlertController(
             title: "Reset the app's data?",
-            message: "This signs you out and forgets your servers and settings on this Apple TV.",
+            message: "This signs you out and forgets your servers and settings on this Apple TV. "
+                + "Close the app and open it again afterwards.",
             preferredStyle: .alert
         )
         confirm.addAction(UIAlertAction(title: "Reset", style: .destructive) { [weak self] _ in
             guard let self else { return }
-            self.storage.clear()
-            // What the torrent and usenet engine kept on disk goes with the settings that asked for it.
+            StorageHandover.done()
+            CustomCSS.off = false
+            // The page runs on until the app is closed, and nothing it still writes may be there at the next launch.
+            self.page?.evaluate(
+                "try{localStorage.clear();Storage.prototype.setItem=function(){}}catch(e){}"
+            )
             EngineStreams.shared.reset()
-            // The artwork the app kept and the cache settings it remembered go too; off the main thread,
-            // as it deletes files, before the page loads again and sends its defaults.
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                ArtworkCache.reset()
-                DispatchQueue.main.async { [weak self] in
-                    self?.web?.removeAllWebData { [weak self] in
-                // The data, and any theme with it, is gone: nothing left for safe mode to keep off.
-                self?.safeMode = false
-                self?.loadPage()
-            }
-                }
-            }
+            self.flashStatus("The app's data is reset. Close the app and open it again.")
+            self.focusPage()
         })
         confirm.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
-            self?.web?.focusPage()
+            self?.focusPage()
         })
         present(confirm, animated: true)
     }
 
-    /// The app menu's line of custom CSS the app can't follow on its layers, by layer.
-    private var cssUnfollowedSummary: String {
-        guard let cssUnfollowed else { return "not reported yet" }
-        guard !cssUnfollowed.isEmpty else { return "none seen" }
-        return cssUnfollowed.keys.sorted()
-            .map { "\($0): \(cssUnfollowed[$0, default: []].joined(separator: ", "))" }
-            .joined(separator: "; ")
-    }
+    /// What the page took of an earlier version's copy of its storage at this launch (`tvos-storage-handed-over`).
+    private var storageHandedOver = "none handed over"
 
-    /// `rgb(r, g, b)` as the page sends its colour (read off a canvas pixel), or nil.
-    static func pageColor(_ text: String) -> UIColor? {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("rgb"), let open = trimmed.firstIndex(of: "("),
-              let close = trimmed.lastIndex(of: ")"), open < close else { return nil }
-        let parts = trimmed[trimmed.index(after: open)..<close]
-            .split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" })
-            .compactMap { Double($0) }
-        guard parts.count >= 3, parts.prefix(3).allSatisfy({ $0 >= 0 && $0 <= 255 }) else { return nil }
-        return UIColor(red: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255, alpha: 1)
-    }
-
-    /// The page's colour, and the wash: the page's copy, or the one drawn here beneath it (WashStage).
-    private func keyboardLook(_ message: Message) -> KeyboardLook {
-        var look = KeyboardLook(background: message.text("background"), wash: message.text("wash"))
-        // As the app's wash shows, its colour from custom CSS too, over the page's.
-        if look.wash == nil { look.wash = wash.keyboardImage }
-        return look
-    }
-
-    /**
-     * tvOS has no keyboard for a web page, so a field the page asks for opens
-     * one of the system's, with dictation, typing straight into the field.
-     * The Search page's field opens the search keyboard over the page, which
-     * keeps its results in sight; any other field (a password as dots, a PIN
-     * on the number keys, an address, a name, a list's filter) opens tvOS's
-     * full-screen keyboard, as a form's field does in tvOS's own apps.
-     * Its return key, where it has one, sends the field's form.
-     */
-    private func showKeyboard(_ message: Message) {
-        guard presentedViewController == nil else { return }
-        let secure = message.flag("secure") == true
-        let numeric = message.flag("numeric") == true
-        let type: UIKeyboardType = numeric ? .numberPad
-            : message.flag("email") == true ? .emailAddress
-            : message.flag("url") == true ? .URL : .default
-        let onChange: (String) -> Void = { [weak self] text in
-            guard let self else { return }
-            self.callTV("input(\(self.jsString(text)))")
-        }
-        // Not the Search page's field: tvOS's keyboard for a text field of the app's, which hides a
-        // password as dots and has the number keys for a PIN; Done sends the form, as it's the last
-        // thing asked. A password or a PIN always, should one ever sit in the Search page's field.
-        if secure || numeric || message.flag("search") != true {
-            let field = FieldKeyboard(
-                text: message.text("value") ?? "",
-                prompt: message.text("label") ?? "",
-                keyboardType: type,
-                secure: secure,
-                onChange: onChange,
-                onClose: { [weak self] submit in
-                    guard let self else { return }
-                    self.callTV("done(\(submit))")
-                    self.web?.focusPage()
-                }
-            )
-            present(field, animated: true)
-            return
-        }
-        let keyboard = SearchKeyboard(
-            text: message.text("value") ?? "",
-            prompt: message.text("label") ?? "",
-            look: keyboardLook(message),
-            keyboardType: type,
-            onChange: onChange,
-            onClose: { [weak self] submit in
-                guard let self else { return }
-                self.keyboard = nil
-                self.callTV("done(\(submit))")
-                self.web?.focusPage()
-            }
-        )
-        self.keyboard = keyboard
-        present(keyboard.controller, animated: true)
-    }
-
-    /// The keyboard open over the page, kept until it closes.
-    private var keyboard: SearchKeyboard?
     /// The page's language as it last said (`tvos-language`), for the app's own screens.
     private var pageLanguage = "en-GB"
 
@@ -718,7 +530,7 @@ final class MainViewController: UIViewController, RemoteReceiver {
         }
         guard presentedViewController == nil else { return }
         let screen = LinkScreen(url: url, language: pageLanguage)
-        screen.closed = { [weak self] in self?.web?.focusPage() }
+        screen.closed = { [weak self] in self?.focusPage() }
         present(screen, animated: true)
     }
 
@@ -756,34 +568,57 @@ final class MainViewController: UIViewController, RemoteReceiver {
         switch type {
         case "hello":
             connected = true
-            status.isHidden = true
-            // A page that loaded again knows nothing of a frame the last one set.
-            stage.place(nil)
-            backdrop.reset()
+            // A page that loaded again has no Search page open yet.
+            closeSearchScreen()
+            // Nor a trailer behind it (`tvos-page-color`).
             view.backgroundColor = .black
-            wash.reset()
-            pageArt.reset()
-            shades.reset()
-            web?.focusPage()
+            status.isHidden = true
+            stage.place(nil)
+            focusPage()
             pipButtonShown = false
             updatePipButton()
             if !pageReady {
                 pageReady = true
                 offerUpdate()
+                DispatchQueue.main.asyncAfter(deadline: .now() + CustomCSS.settles) { CustomCSS.settled() }
             }
-            if safeNoticeDue {
-                safeNoticeDue = false
-                let why = safeNoticeAfterCrash
-                    ? "The app closed last time as it drew a theme's background, so custom CSS is off for now.\n"
-                    : "The page kept closing as it loaded, so custom CSS, if any, is off for now.\n"
-                safeNoticeAfterCrash = false
-                flashStatus(why + "Reload from the app menu (hold Play/Pause) to turn it back on.")
+            if cssNoticeDue {
+                cssNoticeDue = false
+                flashStatus("The app closed last time as the page started, so custom CSS, if any, is off for now.\n"
+                    + "Turn it back on in the app menu (hold Play/Pause).", seconds: 10)
             }
+        case "tvos-repeated":
+            repeatInFlight = false
+        case "tvos-page-color":
+            // A trailer behind the page: the page's background is hidden and its colour drawn here, behind the video
+            // (RendererBridge), as the renderer doesn't apply the page's own hole in it; black again after.
+            view.backgroundColor = message.text("color").flatMap(Self.pageColor) ?? .black
+        case "tvos-search-screen":
+            searchScreenMessage(message)
+        case "tvos-search-owner":
+            NSLog("[search] remote: %@", message.text("owner") ?? "keys")
+            // Who has the remote on the Search page: its results, its navigation, something over it, or the keys.
+            switch message.text("owner") {
+            // "menu" is one clear of the keys, "cover" one that lies where they are.
+            case "results", "tabs", "menu": searchToPage(covered: false, up: searchUp(message))
+            case "sidebar", "cover": searchToPage(covered: true, up: searchUp(message))
+            default:
+                if let value = message.text("value") { setSearchText(value) }
+                searchToKeys()
+            }
+            #if DEBUG
+            searchScreen?.logKeyboards(after: message.text("owner") ?? "keys")
+            #endif
+        case "tvos-search-scroll":
+            // Not while the keys have the remote, as they're on their way back to the page's top, or there.
+            if let owner = searchOwner { searchOwner = (owner.covered, searchUp(message)) }
+            if !searchKeysActive { searchScreen?.scrollKeys(up: searchUp(message)) }
+        case "tvos-keyboard":
+            showListKeyboard(message)
         case "tvos-pip":
-            // The player's picture-in-picture button, which the bridge script adds.
+            // The player's picture-in-picture button, which the bridge adds.
             pip?.start()
         case "tvos-open-link":
-            // A web link the page opened in a new window (BridgeScript's `window.open`), as a QR code.
             if let text = message.text("url"), let url = URL(string: text),
                ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                 showLink(url)
@@ -791,23 +626,21 @@ final class MainViewController: UIViewController, RemoteReceiver {
         case "player-frame":
             // The page's mini player docked in a preview, or a trailer playing by itself in a card, the hero
             // or a title page: the video in that box, or the whole screen again for none (VideoStage).
-            stage.place(VideoFrame.from(message, webWidth: web?.bounds.width ?? view.bounds.width))
+            stage.place(VideoFrame.from(message, pageViewWidth: page?.view.bounds.width ?? view.bounds.width))
             // A trailer that goes from its box to the whole screen, or back, gets its subtitles picked again.
             player?.framed(message.object("frame") != nil)
         case "app-info":
             sendToPage(AppAnswers.appInfo())
         case "log":
-            // The page's `appLog`, into the app's log. Its subtitle sync lines (`[sync]`, patches/web/0025 and 0026) also go
+            // The page's `appLog`, into the app's log. Its subtitle sync lines (`[sync]`, patches/web/0025) also go
             // into the app menu's report, beside the app's own, and its trailer and Top Shelf lines (`[trailer]`,
-            // `[top-shelf]`, patches/web/0162) into their logs, and where a resume starts and is saved (`[resume]`,
-            // patches/web/0179) into the player's; the rest, such as live recovery's, would crowd it.
+            // patches/web/0162, and `[top-shelf]`, patches/web/0181) into their logs; the rest, such as live
+            // recovery's, would crowd it.
             let line = String((message.text("message") ?? "").prefix(400))
             if line.hasPrefix("[sync]") {
                 EngineLogBook.note("[page] \(line)")
             } else if line.hasPrefix("[trailer]") || line.hasPrefix("[top-shelf]") {
                 EngineLogBook.note(line)
-            } else if line.hasPrefix("[resume]") {
-                EngineLogBook.note("[player] \(line)")
             } else {
                 NSLog("[page] %@ %@", message.text("level") ?? "info", line)
             }
@@ -825,30 +658,21 @@ final class MainViewController: UIViewController, RemoteReceiver {
             sendLinks()
         case "exit":
             leaveApp()
-        case "tvos-storage":
-            storage.apply(message)
+        case "tvos-storage-handed-over":
+            if let error = message.text("error") {
+                // Handed over again at the next launch.
+                storageHandedOver = "failed: \(error.prefix(200))"
+            } else {
+                storageHandedOver = "\(Int(message.number("count") ?? 0)) keys"
+                    + (message.flag("replaced") == true ? ", over the page's own" : "")
+                StorageHandover.done()
+            }
         case "tvos-update-notice":
             // Settings > About > Update notices, kept for the next launch's notice (`offerUpdate`).
             if let on = message.flag("on") { UserDefaults.standard.set(on, forKey: "update.notice") }
-        case "tvos-artwork-cache":
-            // The page's cache settings, as the bridge reads them (ArtworkCache).
-            let limit = message.number("limit").map { Int(min(max($0, 0), 1e13)) } ?? ArtworkCache.defaultLimit
-            ArtworkCache.configure(on: message.flag("on") != false, limit: limit)
-        case "tvos-artwork-cache-usage":
-            sendToPage(["type": "tvos-artwork-cache-reply", "id": message.number("id") ?? 0, "bytes": ArtworkCache.bytes])
-        case "tvos-artwork-cache-clear":
-            let id = message.number("id") ?? 0
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                ArtworkCache.clear()
-                DispatchQueue.main.async { [weak self] in
-                    self?.sendToPage(["type": "tvos-artwork-cache-reply", "id": id, "bytes": ArtworkCache.bytes])
-                }
-            }
         case "watch-next":
             // Continue Watching and Next Up, for the Top Shelf.
             TopShelf.publish(message)
-        case "tvos-keyboard":
-            showKeyboard(message)
         case "tvos-language":
             // The page's language, which the app's own screens follow (LinkScreen).
             if let language = message.text("language"), !language.isEmpty {
@@ -875,8 +699,7 @@ final class MainViewController: UIViewController, RemoteReceiver {
         case "crash-report":
             sendToPage(["type": "crash-report"])
         case "subtitle-font":
-            // Settings > Subtitles > Font from a link: kept and registered for the player's subtitles, or dropped,
-            // as the iOS app does with its font file (SubtitleFontFile).
+            // The page's subtitle font file: kept and registered for the player's subtitles, or dropped (SubtitleFontFile).
             do {
                 try SubtitleFontFile.shared.keep(name: message["name"] as? String, base64: message["data"] as? String)
                 sendToPage(["type": "subtitle-font"])
@@ -893,7 +716,7 @@ final class MainViewController: UIViewController, RemoteReceiver {
                 self?.sendToPage(["type": "youtube-resolved", "request": request, "url": nullable(url)])
             }
         case "voice-search":
-            // Dictation is on the keyboard's microphone; the page doesn't offer its own here.
+            // Dictation is on the renderer keyboard's microphone; the page doesn't offer its own here.
             sendToPage(["type": "voice-result", "text": NSNull(), "error": "failed"])
         case "web-error":
             let text = message.text("message") ?? ""
@@ -902,81 +725,824 @@ final class MainViewController: UIViewController, RemoteReceiver {
             let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
             pageErrors.append("\(time): \(text.prefix(600))")
             if pageErrors.count > Self.keptPageErrors { pageErrors.removeFirst(pageErrors.count - Self.keptPageErrors) }
-        case "tvos-backdrop":
-            // The hero's or a title page's backdrop, drawn here at 4K, or put away (patches/web/0048).
-            backdrop.handle(message)
-        case "tvos-css-unfollowed":
-            // What custom CSS on the app's layers it can't follow, for the app menu (patches/web/0155).
-            var layers: [String: [String]] = [:]
-            for (layer, what) in message.object("layers") ?? [:] {
-                let list = (what as? [Any] ?? []).compactMap { $0 as? String }.prefix(8).map { String($0.prefix(80)) }
-                if !list.isEmpty { layers[String(layer.prefix(40))] = Array(list) }
-            }
-            cssUnfollowed = layers
-        case "tvos-wash":
-            // "Background from artwork"'s wash, drawn here beneath the page, or none (patches/web/0050).
-            wash.handle(message)
-        case "tvos-wash-look":
-            // How custom CSS styles the page's wash, which that one follows: hidden, faded or tinted
-            // (patches/web/0139).
-            wash.look(message)
-        case "tvos-page-art":
-            // A theme's picture or gradient behind the page, which the page can't show while the app
-            // draws its colour (patches/web/0143).
-            pageArt.handle(message)
-        case "tvos-shades":
-            // A trailer's shades, a title page's or the hero's, drawn here over the trailer and under the
-            // page, which hides its own (patches/web/0146).
-            shades.handle(message)
-        case "tvos-page-color":
-            // The page's colour, drawn here beneath the wash, the backdrop and the page, whose own
-            // background is then clear (patches/web/0058), so the backdrop shows through it with no hole.
-            let text = message.text("color")
-            guard let text, let color = Self.pageColor(text) else {
-                view.backgroundColor = .black
-                pageArt.setColour(nil)
-                if text != nil { sendToPage(["type": "tvos-page-color", "color": text ?? "", "drawn": false]) }
-                break
-            }
-            // Drawn with its alpha (`tint`, patches/web/0143) between a theme's body background and the
-            // background box's, over black, so a see-through colour dims a wallpaper on the body as it
-            // does in a browser; `color` is the same over black, for a page that sends no `tint`.
-            view.backgroundColor = .black
-            if let tint = message.object("tint") {
-                pageArt.setColour(PageArtStage.color(tint))
-            } else {
-                pageArt.setColour(color)
-            }
-            sendToPage(["type": "tvos-page-color", "color": text, "drawn": true])
-        case "tvos-page-stats":
-            MemoryLog.pageStats(message)
-
-        case "tvos-page-moved":
-            MemoryLog.pageMoved(from: message.text("from") ?? "?", to: message.text("to") ?? "?")
-            collectAfterMoves()
         default:
             // Downloads, keyboard completions and the like have no Apple TV part.
             break
         }
     }
 
-    /**
-     * The pages the page took down are collected some seconds after its moves stop, rather than
-     * when JavaScriptCore gets round to it: they piled up by the thousand otherwise, and tvOS ended
-     * the page's process at its own limit before the system was short enough to warn WebKit.
+    // MARK: Search page
+
+    /*
+     * The Search page's keyboard in the page (`SearchScreen`): tvOS's search keyboard embedded over the page for as
+     * long as the Search page shows, as Tubi's and Prime Video's are, whichever of its two tvOS draws and whether the
+     * page has its sidebar or its top bar. The page hides its own field, lays its results out below the linear keys,
+     * which scroll up with them (`tvos-search-scroll`), or beside the grid's (RendererBridge's search part). The remote
+     * goes between the keys, the results and the page's navigation:
+     * - Linear: Down to the results, Up from their top row back, or Back from anywhere in them.
+     * - Grid: across from the last column to the results, and back from the results' first.
+     * - Sidebar: toward it from the first key, or Back; away from it, or Back, returns to the keys.
+     * - Top bar: Up from the keys, or Back; Down returns to the keys.
      */
-    private func collectAfterMoves() {
-        collectTimer?.invalidate()
-        let at = max(Date().addingTimeInterval(Self.collectAfterMove),
-                     lastCollected.addingTimeInterval(Self.collectAtMostEvery))
-        collectTimer = Timer.scheduledTimer(withTimeInterval: max(0, at.timeIntervalSinceNow), repeats: false) {
-            [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let web = self.web else { return }
-                self.lastCollected = Date()
-                MemoryLog.pageGarbageCollected(web.collectPageGarbage())
+
+    /// The Search page's keyboard, embedded over the page while it shows (`tvos-search-screen`).
+    private var searchScreen: SearchScreen?
+    /// The page's message that opened it, to build it again.
+    private var searchMessage: Message?
+    /// Where the page's navigation leaves room for the keys (RendererBridge's `searchPlace`), in the page's pixels.
+    private struct SearchPlace: Equatable {
+        var left: CGFloat = 0
+        var right: CGFloat = 0
+        /// The top bar's bottom.
+        var top: CGFloat = 0
+        var pageWidth: CGFloat = 0
+        var topBar = false
+        /// The page runs right to left, with its sidebar on the right.
+        var rtl = false
+
+        init() {}
+
+        init(_ message: Message) {
+            func number(_ key: String) -> CGFloat { CGFloat(message.number(key) ?? 0) }
+            left = number("left")
+            right = number("right")
+            top = number("top")
+            pageWidth = number("pageWidth")
+            topBar = message.text("nav") == "top"
+            rtl = message.flag("rtl") == true
+        }
+
+        func moved(from other: SearchPlace) -> Bool {
+            topBar != other.topBar || rtl != other.rtl || abs(left - other.left) > 4 ||
+                abs(right - other.right) > 4 || abs(top - other.top) > 4
+        }
+    }
+    private var searchPlace = SearchPlace()
+    /**
+     * Has tvOS's focus while the page has the remote on the Search page, in place of the renderer's own (its FocusGrid):
+     * that is a scroll view, and tvOS puts its search keyboard away as focus goes into one, and leaves it where it is
+     * when what has focus doesn't scroll. The page's arrows and swipes come from the app anyway (`steers`).
+     */
+    private let searchHold = FocusHold()
+    /// The space the keys were built in is the grid keyboard's, rather than the linear's.
+    private var searchGrid = false
+    /// How far into that space the grid keyboard was taken to be drawn (`KeyboardMemory.gridInset`), as it was placed.
+    private var searchGridInset: CGFloat = 0
+    /// The grid keyboard's keys are at the screen's right.
+    private var searchGridAtRight = false
+    /// How often the keys were built again on this visit, so tvOS going back and forth can't go on for ever.
+    private var searchRebuilds = 0
+    /// What has the remote on the Search page, unless it's the keys: whether it lies over them, and how far up they are.
+    private var searchOwner: (covered: Bool, up: CGFloat)?
+    /// Goes up as the keys are asked for, built again or gone, so that a wait to build them again is given up.
+    private var searchTurn = 0
+    private var searchNextText = ""
+    private var searchFieldWatches: [NSObjectProtocol] = []
+    /// Where tvOS had its keyboard before the last of those.
+    private var searchReplaced: SearchScreen.Layout?
+    /// The keys have the remote, rather than the page: false while its results or navigation have it.
+    private var searchKeysActive = true
+    /// Goes up with each click over the keys and each move between them, so a click with no move after it is told
+    /// from one with (`awaitEdge`).
+    private var searchKeyStep = 0
+    /// When focus last moved between the keys.
+    private var searchKeyMoved = Date.distantPast
+    /// The arrow held down over the keys.
+    private var searchKeyHeld: UIPress.PressType?
+    /// How long a click's move has to come before it counts as one off the keys' edge.
+    private static let searchMoveWait: TimeInterval = 0.35
+    /// Play/Pause held over the keys, for the app menu; a short press is tvOS's, which switches its keyboard.
+    private var keysPlayPause: Timer?
+    private var searchFocusWatches: [NSObjectProtocol] = []
+
+    /**
+     * How far down the keys start beside a sidebar, in points of the 1080-high screen: the keys' container is moved down
+     * this far, so tvOS's search field starts about where Tubi's does on the same Apple TV (judged from a photo of each).
+     */
+    private static let searchTop: CGFloat = 72
+    /// Between the top bar and the keys under it.
+    private static let searchBelowBar: CGFloat = 16
+    /// Between the sidebar and the grid keyboard's keys.
+    private static let searchGridLead: CGFloat = 24
+    /// The space tvOS lays its grid keyboard out in, the one the WebKit app's keyboard over the page had: in a wider one
+    /// its search field's line would run on over the results.
+    private static let searchGridSize = CGSize(width: 840, height: 860)
+    /// What the keys take of their space, their field and the line under them with it (`coverKeys`): the linear's height,
+    /// and the grid's width.
+    private static let searchCoverHeight: CGFloat = 232
+    private static let searchCoverWidth: CGFloat = 690
+    /// The far side of that space tvOS keeps clear, as it did there.
+    private static let searchGridMargin: CGFloat = 120
+
+    /**
+     * The page reaches the screen's edges (`viewSafeAreaInsetsDidChange`), but the keys are laid out inside the margins
+     * a TV shows all of, as tvOS lays its own out. Not beside the sidebar, where the keys start at its edge, nor at the
+     * top, where the container itself is moved down (`placeSearchScreen`).
+     */
+    private func restoreSafeArea() {
+        guard let searchScreen else { return }
+        let added = additionalSafeAreaInsets
+        let place = searchPlace
+        let restored: UIEdgeInsets
+        if searchGrid {
+            restored = UIEdgeInsets(top: 0, left: place.rtl ? Self.searchGridMargin : 0,
+                                    bottom: 0, right: place.rtl ? 0 : Self.searchGridMargin)
+        } else {
+            restored = UIEdgeInsets(top: 0, left: place.topBar || place.rtl ? -added.left : 0,
+                                    bottom: -added.bottom, right: place.topBar || !place.rtl ? -added.right : 0)
+        }
+        if searchScreen.controller.additionalSafeAreaInsets != restored {
+            searchScreen.controller.additionalSafeAreaInsets = restored
+        }
+    }
+
+    /// Where the keys go, in the screen's points: clear of the sidebar, or of the top bar.
+    private func searchEdges() -> (left: CGFloat, right: CGFloat, top: CGFloat) {
+        let bounds = view.bounds
+        let scale = searchPlace.pageWidth > 0 ? bounds.width / searchPlace.pageWidth : 1
+        func points(_ pixels: CGFloat) -> CGFloat { min(max(0, (pixels * scale).rounded()), bounds.width / 2) }
+        let top = searchPlace.topBar ? points(searchPlace.top) + Self.searchBelowBar : Self.searchTop
+        return (points(searchPlace.left), points(searchPlace.right), top)
+    }
+
+    /**
+     * The space tvOS lays its keyboard out in. Moved by the container's frame: tvOS places the keyboard by where the
+     * container is, and took no notice of a top margin on it.
+     *
+     * The linear keys have the page's space, from the sidebar to the screen's other side, or under the top bar the
+     * screen's whole width. The grid's have a space of the size tvOS drew them well in, put so that they land at the
+     * sidebar's edge, or at the page's, for how far in tvOS draws them (`KeyboardMemory.gridInset`).
+     */
+    private func searchFrame() -> CGRect {
+        let bounds = view.bounds
+        let edges = searchEdges()
+        guard searchGrid else {
+            let left = searchPlace.topBar || searchPlace.rtl ? 0 : edges.left
+            let right = searchPlace.topBar || !searchPlace.rtl ? 0 : edges.right
+            return CGRect(x: left, y: edges.top, width: bounds.width - left - right, height: bounds.height - edges.top)
+        }
+        let size = CGSize(width: Self.searchGridSize.width, height: min(Self.searchGridSize.height, bounds.height - edges.top))
+        let start = searchGridStart - searchGridInset
+        let left = searchPlace.rtl ? bounds.width - start - size.width : start
+        return CGRect(origin: CGPoint(x: left, y: edges.top), size: size)
+    }
+
+    /// Where the grid's keys should start, from the side the page starts on.
+    private var searchGridStart: CGFloat {
+        let edges = searchEdges()
+        let edge = searchPlace.rtl ? edges.right : edges.left
+        // Under the top bar, where the page's content starts, inside what a TV shows all of.
+        return searchPlace.topBar ? max(edge, 80) : edge + Self.searchGridLead
+    }
+
+    private func placeSearchScreen() {
+        // A frame set while they're scrolled up with the page would put them back.
+        guard let searchScreen, searchScreen.keysUp == 0 else { return }
+        let frame = searchFrame()
+        if searchScreen.controller.view.frame != frame { searchScreen.controller.view.frame = frame }
+    }
+
+    // MARK: PressWatcher
+
+    func noticed(_ press: UIPress) {
+        guard searchScreen != nil, searchKeysActive, presentedViewController == nil else {
+            searchKeyHeld = nil
+            return
+        }
+        if let heading = Self.heading(press.type) {
+            if press.phase == .began {
+                searchKeyHeld = press.type
+                // The linear keys are one row, so Up and Down are always off them.
+                if !searchGrid, heading == .up || heading == .down {
+                    leaveKeys(heading, clicked: true)
+                } else {
+                    awaitEdge(heading, clicked: true, wait: Self.searchMoveWait)
+                }
+            } else if press.phase == .ended || press.phase == .cancelled {
+                searchKeyHeld = nil
+            }
+            return
+        }
+        switch (press.type, press.phase) {
+        case (.playPause, .began):
+            keysPlayPause?.invalidate()
+            keysPlayPause = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.keysPlayPause = nil
+                    self?.showAppMenu()
+                }
+            }
+        case (.playPause, .ended), (.playPause, .cancelled):
+            keysPlayPause?.invalidate()
+            keysPlayPause = nil
+        default:
+            break
+        }
+    }
+
+    private static func heading(_ type: UIPress.PressType) -> UIFocusHeading? {
+        switch type {
+        case .upArrow: return .up
+        case .downArrow: return .down
+        case .leftArrow: return .left
+        case .rightArrow: return .right
+        default: return nil
+        }
+    }
+
+    /**
+     * tvOS's keyboard is one item to its focus system, spanning the window, and moves between its keys itself; each move
+     * is a focus update heading the way it went, and one off its edge, with nowhere to go, makes none. So a click with
+     * no move after it left the keys that way.
+     */
+    private func awaitEdge(_ heading: UIFocusHeading, clicked: Bool, wait: TimeInterval) {
+        searchKeyStep += 1
+        guard let screen = searchScreen, keysExit(heading, clicked: clicked) != nil else { return }
+        // Until tvOS has once told of a move along the grid's keys, every click would look like one off their edge.
+        if clicked, searchGrid, !KeyboardMemory.gridReportsMoves { return }
+        let step = searchKeyStep
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.searchScreen === screen, self.searchKeysActive, self.searchKeyStep == step,
+                  self.presentedViewController == nil else { return }
+            self.leaveKeys(heading, clicked: clicked)
+        }
+    }
+
+    /**
+     * tvOS found nothing to move to that way from the keys: a swipe off their edge, as a click is seen before
+     * (`noticed`). Not the end of a longer swipe along them, whose last move was only just now, nor a held arrow's.
+     */
+    private func keysBlocked(_ heading: UIFocusHeading) {
+        guard searchScreen != nil, searchKeysActive, presentedViewController == nil, searchKeyHeld == nil,
+              Date().timeIntervalSince(searchKeyMoved) > 0.3,
+              let way = [UIFocusHeading.up, .down, .left, .right].first(where: { heading.contains($0) }),
+              keysExit(way, clicked: false) != nil else { return }
+        awaitEdge(way, clicked: false, wait: 0.1)
+    }
+
+    /// What the page does (`__aioTV`) as the remote goes off the keys that way, or nil where nothing lies there.
+    private func keysExit(_ heading: UIFocusHeading, clicked: Bool) -> String? {
+        if searchGrid {
+            if heading == (searchGridAtRight ? .left : .right) { return "searchResults()" }
+        } else if heading == .down {
+            return "searchResults()"
+        }
+        if searchPlace.topBar { return heading == .up ? "searchTabs()" : nil }
+        // A swipe along the keys can't open the sidebar, only a click from the first.
+        return clicked && heading == (searchPlace.rtl ? .right : .left) ? "searchSidebar()" : nil
+    }
+
+    /// The page takes the remote, if it has something there, and says so (`tvos-search-owner`).
+    private func leaveKeys(_ heading: UIFocusHeading, clicked: Bool) {
+        guard let exit = keysExit(heading, clicked: clicked) else { return }
+        NSLog("[search] off the keys by a %@: %@", clicked ? "click" : "swipe", exit)
+        callTV(exit)
+    }
+
+    /*
+     * The page's arrows are the app's own, as in the WebKit app: a click on the clickpad's edge, which repeats while
+     * held, and a swipe, whose length says how far focus goes (`RemoteInput`). The renderer's come from tvOS's focus
+     * instead, which goes by the swipe's speed, and quick ones put tvOS in its fast scrolling. While the page has the
+     * remote, tvOS sees neither the arrows nor the swipes.
+     */
+    private let input = RemoteInput()
+
+    private func setUpInput() {
+        input.keyDown = { [weak self] key, repeated, swipe in
+            guard let self else { return }
+            guard self.pageHasRemote else { return self.input.interrupt() }
+            // A held key repeats at the page's pace: while the page is still on the last repeat, the next is dropped
+            // rather than queued, so focus doesn't run on after the key is let go.
+            if repeated {
+                guard !self.repeatInFlight else { return }
+            }
+            self.repeatInFlight = repeated
+            self.callTV("arrow(\(self.jsString(key)),true,\(repeated),\(swipe))")
+        }
+        input.keyUp = { [weak self] key in
+            guard let self else { return }
+            self.repeatInFlight = false
+            self.callTV("arrow(\(self.jsString(key)),false,false,false)")
+        }
+    }
+
+    /// The page hasn't said it is done with a held key's last repeat (`tvos-repeated`).
+    private var repeatInFlight = false
+
+    /// The page has tvOS's focus: nothing of the app's or tvOS's (a menu, a keyboard) is over it.
+    private var pageHasRemote: Bool {
+        guard let page, page.started, presentedViewController == nil, searchScreen == nil || !searchKeysActive,
+              let focused = UIFocusSystem.focusSystem(for: page.view)?.focusedItem as? UIView
+        else { return false }
+        return !pageTypes && focused.isDescendant(of: page.view)
+    }
+
+    private static func isArrow(_ press: UIPress) -> Bool {
+        [.upArrow, .downArrow, .leftArrow, .rightArrow].contains(press.type)
+    }
+
+    func steers(_ press: UIPress) -> Bool {
+        guard Self.isArrow(press) else { return false }
+        // The rest of a press goes where it began, even with something opened over the page since.
+        guard press.phase == .began ? pageHasRemote : input.owns(press) else { return false }
+        input.press(press)
+        return true
+    }
+
+    func steers(_ touches: Set<UITouch>) -> Bool {
+        guard pageHasRemote else {
+            input.interrupt()
+            return false
+        }
+        input.touches(touches)
+        return true
+    }
+
+    /// Whatever opens over the page takes the remote from it: a held arrow stops repeating into the page first.
+    override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool,
+                          completion: (() -> Void)? = nil) {
+        input.interrupt()
+        releasePagePresses()
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
+    /// Over the keys, Menu is the page's Back (it leaves Search), not tvOS's, which would close the keyboard.
+    func claims(_ press: UIPress) -> Bool {
+        guard searchScreen != nil, searchKeysActive, presentedViewController == nil, press.type == .menu else {
+            return false
+        }
+        if press.phase == .ended { sendToPage(["type": "back"]) }
+        return true
+    }
+
+    /**
+     * While the keys have the remote, tvOS's focus never goes to the renderer's view behind them. In that view, tvOS
+     * moves nothing itself: a move there would be a second arrow beside the app's own (`steers`).
+     */
+    override func shouldUpdateFocus(in context: UIFocusUpdateContext) -> Bool {
+        if searchScreen != nil, searchKeysActive, let page, let next = context.nextFocusedView,
+           next.isDescendant(of: page.view) {
+            if !context.focusHeading.isEmpty { keysBlocked(context.focusHeading) }
+            return false
+        }
+        if !context.focusHeading.isEmpty, let page, pageHasRemote,
+           context.previouslyFocusedView?.isDescendant(of: page.view) == true,
+           context.nextFocusedView?.isDescendant(of: page.view) == true {
+            return false
+        }
+        return super.shouldUpdateFocus(in: context)
+    }
+
+    // MARK: Search page messages
+
+    /// The page's `tvos-search-screen`: the Search page showed, with its field's term, or went.
+    private func searchScreenMessage(_ message: Message) {
+        guard message.flag("open") == true else { return closeSearchScreen() }
+        let place = SearchPlace(message)
+        if let searchScreen {
+            if let value = message.text("value") { setSearchText(value) }
+            // Where the page's content starts moved: tvOS lays its keyboard out once, so the keys are built again there.
+            if searchKeysActive, place.moved(from: searchPlace) {
+                searchPlace = place
+                rebuildSearchScreen()
+            }
+            return
+        }
+        // A later check from the page, for keys that are open; with none, nothing.
+        if message.flag("resend") == true { return }
+        // Only what the keys' field says, and they're being built again.
+        if message.flag("picked") == true { return setSearchText(message.text("value") ?? "") }
+        searchPlace = place
+        searchRebuilds = 0
+        searchReplaced = nil
+        searchOwner = nil
+        searchTurn += 1
+        // The one tvOS drew last time.
+        searchGrid = KeyboardMemory.grid
+        let text = message.text("value") ?? ""
+        guard message.flag("back") == true || (searchUp(message) > 0 && !searchGrid) else {
+            return openSearchScreen(message, text: text, veiled: false)
+        }
+        // Back from a title, unseen: the page says next who has the remote. A moment later, for the still to be on screen.
+        searchMessage = message
+        searchNextText = text
+        coverKeys()
+        reopenSearchScreen(turn: searchTurn, veiled: true, after: 0.05)
+    }
+
+    /// A still of the page over where the keys come, on the way back from a title.
+    private var searchCover: UIWindow?
+
+    /**
+     * tvOS draws its keyboard whole for one frame as it first shows it, whatever is set on its views by then: it flashed
+     * over the page. A still of what the page has there lies over it for that long, in a window of its own above tvOS's.
+     * See-through but for the still, and out of the remote's reach.
+     */
+    private func coverKeys() {
+        searchCover?.isHidden = true
+        searchCover = nil
+        guard let scene = view.window?.windowScene else { return }
+        searchGridInset = KeyboardMemory.gridInset(rtl: searchPlace.rtl)
+        let space = searchFrame()
+        let place = searchGrid
+            ? CGRect(x: searchPlace.rtl ? space.maxX - Self.searchCoverWidth : space.minX, y: space.minY,
+                     width: Self.searchCoverWidth, height: space.height)
+            : CGRect(x: 0, y: space.minY - 8, width: view.bounds.width, height: Self.searchCoverHeight)
+        guard let still = view.resizableSnapshotView(from: place, afterScreenUpdates: false, withCapInsets: .zero) else { return }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.backgroundColor = .clear
+        window.isUserInteractionEnabled = false
+        let holder = UIViewController()
+        holder.view.backgroundColor = .clear
+        still.frame = place
+        holder.view.addSubview(still)
+        window.rootViewController = holder
+        window.isHidden = false
+        searchCover = window
+        // Whatever comes of the keys.
+        uncoverKeys(after: 2)
+    }
+
+    /// The still off the page again, unless another has taken its place by then.
+    private func uncoverKeys(after wait: TimeInterval) {
+        guard let window = searchCover else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self, weak window] in
+            guard let self, let window, self.searchCover === window else { return }
+            self.searchCover = nil
+            UIView.animate(withDuration: 0.15, animations: { window.alpha = 0 }, completion: { _ in window.isHidden = true })
+        }
+    }
+
+    /// How far up the page is scrolled, as it says, in the screen's points.
+    private func searchUp(_ message: Message) -> CGFloat {
+        guard let up = message.number("up"), let width = message.number("pageWidth"), width > 0 else { return 0 }
+        return CGFloat(up / width) * view.bounds.width
+    }
+
+    /// The page's term, for the keys' field, or for the next one with the keys being built again.
+    private func setSearchText(_ text: String) {
+        searchNextText = text
+        searchScreen?.setText(text)
+    }
+
+    /**
+     * The keys again, in the space `searchFrame` now gives, with what was typed, and the remote with whatever had it.
+     * A moment after the old ones went: built in the same turn, they were drawn and took focus but typed nothing.
+     */
+    private func rebuildSearchScreen(replacing layout: SearchScreen.Layout? = nil) {
+        guard let searchScreen, searchMessage != nil else { return }
+        searchRebuilds += 1
+        searchReplaced = layout
+        searchNextText = searchScreen.text
+        let veiled = searchScreen.keysVeiled
+        closeSearchScreen(keepEditing: true)
+        searchTurn += 1
+        reopenSearchScreen(turn: searchTurn, veiled: veiled, after: 0.05)
+    }
+
+    private func reopenSearchScreen(turn: Int, veiled: Bool, after wait: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.searchTurn == turn, self.searchScreen == nil, let message = self.searchMessage else { return }
+            // Something else is being typed.
+            guard self.presentedViewController == nil, !self.pageTypes else {
+                return self.reopenSearchScreen(turn: turn, veiled: veiled, after: 0.25)
+            }
+            // Not seen until the page has the remote back (`searchLaidOut`), as what has it may lie over them.
+            self.openSearchScreen(message, text: self.searchNextText, veiled: veiled || self.searchOwner != nil)
+        }
+    }
+
+    /// The renderer's own full-screen keyboard types into a field in its view.
+    private var pageTypes: Bool {
+        page?.view.subviews.contains { $0 is UITextField && $0.isFirstResponder } == true
+    }
+
+    /// Another field than the keys' starts or stops being typed in, over the Search page (`SearchScreen.stepAside`).
+    private func watchFields() {
+        guard searchFieldWatches.isEmpty else { return }
+        for name in [UITextField.textDidBeginEditingNotification, UITextField.textDidEndEditingNotification] {
+            let began = name == UITextField.textDidBeginEditingNotification
+            searchFieldWatches.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let screen = self.searchScreen, let field = note.object as? UITextField,
+                          !screen.owns(field), !String(describing: type(of: field)).contains("Search") else { return }
+                    if began { return screen.stepAside() }
+                    guard screen.isAside else { return }
+                    self.searchRebuilds = 0
+                    self.rebuildSearchScreen()
+                }
+            })
+        }
+    }
+
+    private func openSearchScreen(_ message: Message, text: String, veiled: Bool) {
+        guard presentedViewController == nil, let page else { return }
+        input.interrupt()
+        releasePagePresses()
+        searchMessage = message
+        searchGridInset = KeyboardMemory.gridInset(rtl: searchPlace.rtl)
+        let screen = SearchScreen(
+            text: text,
+            prompt: message.text("label") ?? "",
+            onChange: { [weak self] text in
+                guard let self else { return }
+                self.callTV("input(\(self.jsString(text)))")
+            }
+        )
+        screen.submitted = { [weak self] in self?.callTV("submitSearch()") }
+        // After the screen's own turn, as it may be closed and built again for it.
+        screen.layout = { [weak self, weak screen] layout in
+            DispatchQueue.main.async {
+                guard let self, let screen, self.searchScreen === screen else { return }
+                self.searchLaidOut(layout)
             }
         }
+        SearchScreen.showHosts()
+        screen.unseen {
+            addChild(screen.controller)
+            view.insertSubview(screen.controller.view, aboveSubview: page.view)
+            // In the page's view tree by now, which tells tvOS's keyboard views from the page's.
+            if veiled { screen.veilKeys() }
+            screen.controller.didMove(toParent: self)
+            searchScreen = screen
+            searchKeysActive = true
+            searchKeyStep += 1
+            searchKeyHeld = nil
+            placeSearchScreen()
+            restoreSafeArea()
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
+        }
+        watchKeysFocus()
+        watchFields()
+    }
+
+    /// The moves between the keys, and those that found nowhere to go (`awaitEdge`, `keysBlocked`).
+    private func watchKeysFocus() {
+        guard searchFocusWatches.isEmpty else { return }
+        func watch(_ name: Notification.Name, _ then: @escaping @MainActor (MainViewController, UIFocusHeading) -> Void) {
+            searchFocusWatches.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let context = note.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey]
+                        as? UIFocusUpdateContext, !context.focusHeading.isEmpty else { return }
+                    then(self, context.focusHeading)
+                }
+            })
+        }
+        watch(UIFocusSystem.didUpdateNotification) { controller, _ in
+            controller.searchKeyStep += 1
+            controller.searchKeyMoved = Date()
+            if controller.searchGrid, controller.searchKeysActive { KeyboardMemory.gridReportsMoves = true }
+        }
+        watch(UIFocusSystem.movementDidFailNotification) { controller, heading in controller.keysBlocked(heading) }
+    }
+
+    /**
+     * The page has the remote: its results or its top bar, where the keys stay, or what lies over them, its sidebar or a
+     * menu (`covered`), where they fade out of its way. The linear keys go where the page is scrolled to (`up`).
+     */
+    private func searchToPage(covered: Bool, up: CGFloat) {
+        searchOwner = (covered, up)
+        uncoverKeys(after: SearchScreen.unveilWait)
+        guard let searchScreen else { return }
+        searchScreen.setKeys(shown: !covered, up: up, animated: up == searchScreen.keysUp)
+        guard searchKeysActive else { return }
+        searchKeysActive = false
+        // In the renderer's view, so that what's asked of the page's focus (`pageHasRemote`) holds for it, and its presses
+        // go the page's way.
+        if let page, searchHold.superview !== page.view {
+            searchHold.frame = page.view.bounds
+            searchHold.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            page.view.addSubview(searchHold)
+        }
+        searchHold.holds = true
+        keysPlayPause?.invalidate()
+        keysPlayPause = nil
+        focusPage()
+    }
+
+    /// Focus onto the keys, if they have the remote and it isn't there yet: tvOS takes it there only once its keyboard
+    /// has settled, a moment after it's drawn, so it's asked again until then.
+    private func focusKeys(tries: Int = 0) {
+        guard let searchScreen, searchKeysActive, presentedViewController == nil else { return }
+        let system = UIFocusSystem.focusSystem(for: view)
+        let focused = system?.focusedItem.map { String(describing: type(of: $0)) } ?? "nothing"
+        guard !focused.contains("Keyboard") else { return }
+        // Not getting there by itself: the keys' field starts editing, as a press onto them has it do.
+        searchScreen.unseen {
+            if tries == 8 { searchScreen.startEditing() }
+            // Asked of this screen, which has the page's focus in it: tvOS ignores it of the keys, which don't.
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
+        }
+        let now = system?.focusedItem.map { String(describing: type(of: $0)) } ?? "nothing"
+        if now.contains("Keyboard") || tries == 20 {
+            NSLog("[search] focus was on %@, now on %@ after %d tries", focused, now, tries + 1)
+        }
+        guard !now.contains("Keyboard"), tries < 20 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak searchScreen] in
+            guard let self, let searchScreen, self.searchScreen === searchScreen else { return }
+            self.focusKeys(tries: tries + 1)
+        }
+    }
+
+    /// Back to the keys from the page.
+    private func searchToKeys() {
+        searchOwner = nil
+        uncoverKeys(after: SearchScreen.unveilWait)
+        guard let searchScreen else { return }
+        // Before focus goes to them, as they may be off the screen; the page scrolls to its top alongside.
+        searchScreen.setKeys(shown: true, up: 0)
+        guard !searchKeysActive else { return }
+        searchKeysActive = true
+        searchHold.holds = false
+        searchKeyStep += 1
+        searchKeyHeld = nil
+        setNeedsFocusUpdate()
+        updateFocusIfNeeded()
+    }
+
+    /**
+     * tvOS laid the keyboard out, and the page makes room for it: below the linear keys, beside the grid's, in its own
+     * units, which it works out from the screen's width in points. Drawn as the other one than the space was for, or the
+     * grid's away from where they should start, the keys are built again; both are remembered for the next visit, so
+     * that comes once.
+     */
+    private func searchLaidOut(_ layout: SearchScreen.Layout) {
+        let bounds = view.bounds
+        // Only so often, whatever tvOS does; and not under the page's remote.
+        let again = searchRebuilds < 2 && searchKeysActive
+        NSLog("[search] %@ in %@, built for the %@ keyboard, %d again", String(describing: layout),
+              String(describing: searchScreen?.controller.view.frame ?? .zero), searchGrid ? "grid" : "linear", searchRebuilds)
+        if let old = searchReplaced, old == layout {
+            // Built again, and tvOS has yet to put its keyboard there: this is where it was. Looked at once more, should
+            // it stay.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak screen = searchScreen] in
+                guard let self, let screen, self.searchScreen === screen, self.searchReplaced == old else { return }
+                self.searchReplaced = nil
+                self.searchLaidOut(layout)
+            }
+            return
+        }
+        searchReplaced = nil
+        switch layout {
+        case let .linear(bottom):
+            KeyboardMemory.grid = false
+            if searchGrid {
+                searchGrid = false
+                if again { return rebuildSearchScreen(replacing: layout) }
+            }
+            focusKeys()
+            callTV("searchKeys({layout:'linear',bottom:\(Int(bottom)),width:\(Int(bounds.width))})")
+            remoteBack()
+        case let .grid(keys):
+            KeyboardMemory.grid = true
+            guard searchGrid else {
+                searchGrid = true
+                if again { return rebuildSearchScreen(replacing: layout) }
+                return giveUpKeys()
+            }
+            let frame = searchFrame()
+            let start = searchPlace.rtl ? bounds.width - keys.maxX : keys.minX
+            let off = start - searchGridStart
+            KeyboardMemory.setGridInset(searchPlace.rtl ? frame.maxX - keys.maxX : keys.minX - frame.minX, rtl: searchPlace.rtl)
+            if abs(off) > 12, again { return rebuildSearchScreen(replacing: layout) }
+            // No room left for the results beside keys this far in.
+            searchGridAtRight = keys.midX > bounds.midX
+            let edge = searchGridAtRight ? keys.minX : keys.maxX
+            guard (searchGridAtRight ? edge : bounds.width - edge) > bounds.width / 3 else { return giveUpKeys() }
+            // tvOS had no keyboard yet to give focus to as the keys were asked for, and then waited for a press.
+            focusKeys()
+            callTV("searchKeys({layout:'grid',side:'\(searchGridAtRight ? "right" : "left")',edge:\(Int(edge)),"
+                + "width:\(Int(bounds.width))})")
+            remoteBack()
+        }
+    }
+
+    /// The keys were built again while the page had the remote: drawn now, which takes tvOS's focus, they give it back.
+    private func remoteBack() {
+        guard searchKeysActive, let owner = searchOwner else { return unveilSoon() }
+        searchToPage(covered: owner.covered, up: owner.up)
+    }
+
+    /// Back from a title whose result has gone, the page may have nothing to give the remote to: the keys then keep it, seen.
+    private func unveilSoon() {
+        guard let screen = searchScreen, screen.keysVeiled else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak screen] in
+            guard let self, let screen, self.searchScreen === screen, self.searchKeysActive, screen.keysVeiled,
+                  let message = self.searchMessage, self.searchUp(message) == 0 else { return }
+            screen.setKeys(shown: true, up: 0)
+            self.uncoverKeys(after: 0)
+        }
+    }
+
+    /// The keys can't be fitted to the page: its own field until Search is left, which opens the renderer's keyboard on OK.
+    private func giveUpKeys() {
+        closeSearchScreen()
+        callTV("searchKeysGone()")
+    }
+
+    /// The Search page went, or the page itself: the keys with it, and the remote back to the page.
+    private func closeSearchScreen(keepEditing: Bool = false) {
+        if !keepEditing {
+            // Nor built again, should they be about to be.
+            searchTurn += 1
+            searchMessage = nil
+            searchOwner = nil
+            uncoverKeys(after: 0)
+        }
+        guard let screen = searchScreen else { return }
+        searchScreen = nil
+        searchHold.holds = false
+        searchKeysActive = true
+        keysPlayPause?.invalidate()
+        keysPlayPause = nil
+        for watch in searchFocusWatches { NotificationCenter.default.removeObserver(watch) }
+        searchFocusWatches = []
+        searchKeyHeld = nil
+        screen.close()
+        screen.controller.willMove(toParent: nil)
+        screen.controller.view.removeFromSuperview()
+        screen.controller.removeFromParent()
+        focusPage()
+        keepPageFocus()
+        #if DEBUG
+        logFocus()
+        #endif
+    }
+
+    /**
+     * The remote works in the page only while tvOS's focus is in its view (`pageHasRemote`). After the keys went, tvOS is
+     * asked for it by name should it have ended up on nothing, as `setNeedsFocusUpdate` does nothing from there.
+     */
+    private func keepPageFocus(tries: Int = 0) {
+        guard searchScreen == nil, presentedViewController == nil, let page, page.started else { return }
+        let system = UIFocusSystem.focusSystem(for: view)
+        if let system, system.focusedItem == nil {
+            NSLog("[search] focus was on nothing after the keys went: asked for the page, %d", tries)
+            system.requestFocusUpdate(to: page.view)
+            system.updateFocusIfNeeded()
+        }
+        guard tries < 20 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.keepPageFocus(tries: tries + 1) }
+    }
+
+    #if DEBUG
+    /// Where tvOS's focus is after the keys went, for the simulator walk.
+    private func logFocus() {
+        for wait in [0, 0.5, 2, 4, 7] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self else { return }
+                let focused = UIFocusSystem.focusSystem(for: self.view)?.focusedItem
+                NSLog("[search] %.1f s after the keys went, focus is on %@, the page %@ the remote", wait,
+                      focused.map { String(describing: type(of: $0)) } ?? "nothing", self.pageHasRemote ? "has" : "hasn't")
+            }
+        }
+    }
+    #endif
+
+    /// `rgb(r, g, b)` or `#rrggbb`, as the page gives a colour, or nil (as for `transparent`).
+    static func pageColor(_ text: String) -> UIColor? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("#"), trimmed.count == 7, let value = UInt32(trimmed.dropFirst(), radix: 16) {
+            return UIColor(red: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255,
+                           blue: CGFloat(value & 0xff) / 255, alpha: 1)
+        }
+        guard trimmed.hasPrefix("rgb"), let open = trimmed.firstIndex(of: "("),
+              let close = trimmed.lastIndex(of: ")"), open < close else { return nil }
+        let parts = trimmed[trimmed.index(after: open)..<close]
+            .split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" })
+            .compactMap { Double($0) }
+        guard parts.count >= 3, parts.prefix(3).allSatisfy({ $0 >= 0 && $0 <= 255 }) else { return nil }
+        // A see-through colour (`rgba(…, 0)`) is none.
+        if parts.count >= 4, parts[3] <= 0 { return nil }
+        return UIColor(red: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255, alpha: 1)
+    }
+
+    /**
+     * A searchable list's field (a picker's search box): tvOS's full-screen keyboard, typing into the field as it goes,
+     * as the renderer's own keyboard can't be opened from the page there (RendererBridge, `tvos-keyboard`).
+     */
+    private func showListKeyboard(_ message: Message) {
+        guard presentedViewController == nil else { return }
+        let field = FieldKeyboard(
+            text: message.text("value") ?? "",
+            prompt: message.text("label") ?? "",
+            keyboardType: .default,
+            secure: false,
+            onChange: { [weak self] text in
+                guard let self else { return }
+                self.callTV("input(\(self.jsString(text)))")
+            },
+            onClose: { [weak self] _ in
+                self?.callTV("done()")
+                self?.focusPage()
+            }
+        )
+        present(field, animated: true)
     }
 
     // MARK: Test video
@@ -986,65 +1552,55 @@ final class MainViewController: UIViewController, RemoteReceiver {
     private static let testURLKey = "debug.testVideoURL"
 
     /**
-     * The system keyboard, as for the page's fields: an http(s) link to a video file or an HLS
-     * playlist, which plays in the page's player, with its controls and settings; Back stops it.
-     * Closing the keyboard plays the link in its field, so a keyboard without a return key plays
-     * it too; an empty field, or anything but a link, plays nothing.
+     * tvOS's keyboard: an http(s) link to a video file or an HLS playlist, which plays in the page's
+     * player, with its controls and settings; Back stops it. Done plays the link in the field; an empty
+     * field, or anything but a link, plays nothing.
      */
     private func askTestVideo() {
         guard presentedViewController == nil else { return }
         var typed = UserDefaults.standard.string(forKey: Self.testURLKey) ?? ""
-        let keyboard = SearchKeyboard(
+        let field = FieldKeyboard(
             text: typed,
-            prompt: "Test video: an http(s) link. Close to play it; clear it to cancel",
+            prompt: "Test video: an http(s) link",
             keyboardType: .URL,
-            returnKey: .go,
+            secure: false,
             onChange: { typed = $0 },
             onClose: { [weak self] _ in
                 guard let self else { return }
-                self.keyboard = nil
                 let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else {
-                    self.web?.focusPage()
-                    return
-                }
+                guard !text.isEmpty else { return self.focusPage() }
                 self.startTestVideo(text)
             }
         )
-        self.keyboard = keyboard
-        present(keyboard.controller, animated: true)
+        present(field, animated: true)
     }
 
     private func startTestVideo(_ url: String) {
-        guard PlayerProtocol.isWebURL(url) else {
-            web?.focusPage()
-            return flashStatus("That isn't an http(s) link.")
-        }
+        focusPage()
+        guard PlayerProtocol.isWebURL(url) else { return flashStatus("That isn't an http(s) link.") }
         // The page opens it once it's loaded and listening for links; one with a video open closes that first.
-        guard connected else {
-            web?.focusPage()
-            return flashStatus("The page hasn't loaded yet.")
-        }
+        guard connected else { return flashStatus("The page hasn't loaded yet.") }
         UserDefaults.standard.set(url, forKey: Self.testURLKey)
         // The link's value is decoded once by the page, so everything but unreserved characters is escaped.
         var unreserved = CharacterSet.alphanumerics
         unreserved.insert(charactersIn: "-._~")
         let value = url.addingPercentEncoding(withAllowedCharacters: unreserved) ?? url
         receiveLink("aiostreams://test-video?url=\(value)")
-        web?.focusPage()
     }
 
     // MARK: App state
 
     func appWillResignActive() {
-        storage.save()
-        input.stopRepeating()
-        // Presses down now end out of the app's sight.
+        CustomCSS.settled()
+        // The presses down now end unseen.
+        input.interrupt()
         input.forgetPresses()
+        releasePagePresses()
+        holdingPlayPause?.invalidate()
+        holdingPlayPause = nil
         pip?.appWillResignActive()
-        // The video plays on under what tvOS draws over the app: Control Center, Siri. It used to pause
-        // here, as the app lost its focus; it pauses as the app goes to the background instead, which
-        // Control Center and Siri don't send it to (`appDidEnterBackground`).
+        // The video plays on under what tvOS draws over the app: Control Center, Siri. It pauses as the app
+        // goes to the background instead, which Control Center and Siri don't send it to (`appDidEnterBackground`).
         if pip?.active != true {
             pausedForOverlay = player?.playing == true
             overlayGeneration += 1
@@ -1066,7 +1622,7 @@ final class MainViewController: UIViewController, RemoteReceiver {
     /// a picture-in-picture window comes back into the app.
     func appDidBecomeActive() {
         pip?.appDidBecomeActive()
-        web?.focusPage()
+        focusPage()
         // What the engine served is gone: the page opens it again, where it was (patches/web/0110).
         if EngineStreams.shared.takeStoppedWhileAway() {
             sendToPage(["type": "tvos-engine-restarted"])
@@ -1080,11 +1636,10 @@ final class MainViewController: UIViewController, RemoteReceiver {
     }
 
     /**
-     * Siri, or anything else tvOS draws over the app, takes the app's focus. The app paused the video
-     * then, and a seek Siri was asked for ("go to 30 minutes") landed paused; it no longer pauses there,
-     * but tvOS may still stop the sound for Siri itself. This is set while a video is loaded and the
-     * app hasn't gone to the background since it lost its focus, and a seek from the system then plays
-     * the video once the page has seeked (`seekedFromSystem`), whether it played or was paused before Siri.
+     * Siri, or anything else tvOS draws over the app, takes the app's focus. A seek Siri was asked for
+     * ("go to 30 minutes") landed paused when the app paused there; tvOS may still stop the sound for Siri
+     * itself. This is set while a video is loaded and the app hasn't gone to the background since it lost
+     * its focus, and a seek from the system then plays the video once the page has seeked (`seekedFromSystem`).
      */
     private var pausedForOverlay = false
     private var overlayGeneration = 0

@@ -1,8 +1,18 @@
 diff --git a/packages/web/src/app/settings/player.tsx b/packages/web/src/app/settings/player.tsx
-index 107746b..14ac56d 100644
+index 927c4d0..0e3dd28 100644
 --- a/packages/web/src/app/settings/player.tsx
 +++ b/packages/web/src/app/settings/player.tsx
-@@ -462,6 +462,7 @@ function VideoCard() {
+@@ -27,7 +27,8 @@ import {
+   removeMpvShader,
+   saveMpvConfig,
+ } from '@/lib/hosts/shell/android';
+-import type { VideoOutput } from '@/lib/hosts/shell/bridge';
++import { appleTv, type VideoOutput } from '@/lib/hosts/shell/bridge';
++import { tvText } from '@/lib/hosts/shell/tvos-text';
+ import {
+   CUSTOM_LINK,
+   LAUNCHED_PLAYERS,
+@@ -464,6 +465,7 @@ function VideoCard() {
            onValueChange={setDolbyVision}
          />
        )}
@@ -10,21 +20,21 @@ index 107746b..14ac56d 100644
        {(shell ? canUpscale() : webGpu) && (
          <Switch
            side="right"
-@@ -562,6 +563,23 @@ function OtherUpscalingSwitch() {
+@@ -540,6 +542,23 @@ function VideoCard() {
    );
  }
  
 +/**
 + * The Apple TV app's Dolby Vision Profile 7 FEL switch (`settings.video.dolbyVisionFel`, AIOStreamsTVOS).
-+ * Shown only under the Dolby Vision switch, which it depends on. In English only, as the help above.
++ * Shown only under the Dolby Vision switch, which it depends on. In the app's own catalog (`tvText`).
 + */
 +function DolbyVisionFelSwitch() {
 +  const [fel, setFel] = useSetting(settings.video.dolbyVisionFel);
 +  return (
 +    <Switch
 +      side="right"
-+      label="Dolby Vision profile 7 FEL"
-+      help="Plays profile 7 videos with a full enhancement layer (some UHD Blu-ray remuxes) with that layer folded into the picture's brightness curves, so a Dolby Vision TV shows more of the disc's detail. Starts and seeks take a little longer."
++      label={tvText('dolbyVision.felLabel')}
++      help={tvText('dolbyVision.felHelp')}
 +      value={fel}
 +      onValueChange={setFel}
 +    />
@@ -35,23 +45,23 @@ index 107746b..14ac56d 100644
    ({
      mpv: {
 diff --git a/packages/web/src/lib/hosts/shell/player.ts b/packages/web/src/lib/hosts/shell/player.ts
-index c0ecbc8..a919cb5 100644
+index 4f1a58d..d75ee41 100644
 --- a/packages/web/src/lib/hosts/shell/player.ts
 +++ b/packages/web/src/lib/hosts/shell/player.ts
-@@ -578,6 +578,8 @@ export function playerSettings() {
+@@ -577,6 +577,8 @@ export function playerSettings() {
+     ...(appleTv() && {
        objectAudio: audio.objectAudio.read(),
        objectAudioLayout: audio.objectAudioLayout.read(),
-       upscalingAnime: upscalingAnime(),
 +      // Only with Dolby Vision on: the switch is hidden without it, and a stored choice is ignored.
 +      dolbyVisionFel: video.dolbyVision.read() && video.dolbyVisionFel.read(),
      }),
      frameRate: video.frameRate.read(),
      tunneling: video.tunneling.read(),
 diff --git a/packages/web/src/lib/settings/index.ts b/packages/web/src/lib/settings/index.ts
-index c6de54e..1c8d5d0 100644
+index 4b376a3..b5208df 100644
 --- a/packages/web/src/lib/settings/index.ts
 +++ b/packages/web/src/lib/settings/index.ts
-@@ -832,6 +832,8 @@ export const settings = {
+@@ -830,6 +830,8 @@ export const settings = {
        'aiostreams-web-video-super-resolution',
        false
      ),

@@ -319,6 +319,7 @@ final class AetherPlayer {
         engine.retainsVideoPipelineWhenBackgrounded = true
         engine.bind(view: view)
         subtitles.videoRect = { [weak self] in self?.videoRect() ?? .zero }
+        subtitles.videoFrameRate = { [weak self] in self?.engine.sourceVideoFrameRate }
         subtitles.videoSize = { [weak self] in
             guard let engine = self?.engine else { return .zero }
             return CGSize(width: Double(engine.sourceVideoWidth), height: Double(engine.sourceVideoHeight))
@@ -691,7 +692,7 @@ final class AetherPlayer {
         options.audioBitstreamMediaClock = passthrough
         options.audioShaping = shaping
         options.audioDelaySeconds = settings.audioDelayMs / 1000
-        // The page's Anime upscaling for anime, and its Upscale other video (patches/web/0033) for the rest:
+        // The page's Anime upscaling for anime, and its Upscale other video (patches/web/0107) for the rest:
         // the engine's automatic route for SDR video below 1080p, which then plays on its software player.
         // Since engine 7.82 (AE#1229) that is VideoToolbox super resolution then Lanczos-3 for SD (Lanczos-3
         // alone where the device has no super resolution, an A12 Apple TV), and Lanczos-3 alone above SD, as
@@ -1859,7 +1860,7 @@ final class AetherPlayer {
     }
 
     /**
-     * A live channel's rewind window, for the page's seek bar over it (patches/web/0103), in whole seconds
+     * A live channel's rewind window, for the page's seek bar over it (patches/web/0127), in whole seconds
      * on the position's axis. Sent as it changes; none while it's shorter than `liveRangeLeast`, which is
      * also when AVPlayer reads a playlist with no window of its own, nor for a channel loaded with the
      * page's Live TV rewind Off (`rewindsLive`).
@@ -3154,7 +3155,7 @@ final class AetherPlayer {
      * passthrough included. `cpuMs` and `atMs` give it the app's CPU use.
      */
     func stats() -> Message {
-        // The page's readout names the engine from this, where it writes ExoPlayer otherwise (patches/web/0009).
+        // The page's readout names the engine from this, where it writes ExoPlayer otherwise (patches/web/0007).
         var stats: Message = ["engine": "AetherEngine \(Self.version)"]
         if let codec = engine.sourceVideoCodecName {
             stats["videoMime"] = Self.videoMimes[codec] ?? "video/\(codec)"

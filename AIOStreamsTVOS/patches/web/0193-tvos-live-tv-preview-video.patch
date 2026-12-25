@@ -1,0 +1,108 @@
+diff --git a/packages/web/src/features/player/mini-player.tsx b/packages/web/src/features/player/mini-player.tsx
+index cf38920..b9af282 100644
+--- a/packages/web/src/features/player/mini-player.tsx
++++ b/packages/web/src/features/player/mini-player.tsx
+@@ -5,6 +5,7 @@ import { LoadingSpinner } from '@aiostreams/ui/loading-spinner';
+ import { cn } from '@aiostreams/ui/core/styling';
+ import { useMediaQuery } from '@aiostreams/ui/hooks/media-query';
+ import { currentHost } from '@/lib/hosts';
++import { appleTv } from '@/lib/hosts/shell/bridge';
+ import { useSession } from '@/lib/jellyfin/session';
+ import { landscapeUrl } from '@/lib/artwork/urls';
+ import { itemSubtitle, itemTitle } from '@/lib/format';
+@@ -15,6 +16,7 @@ import {
+   canMinimise,
+   closePlayback,
+   expandPlayback,
++  playbackNow,
+ } from '@/lib/playback/session';
+ import { setDockedVideoShown, useDock } from '@/lib/playback/dock';
+ import { useVideoHole, type Box } from '@/lib/playback/video-hole';
+@@ -291,7 +293,49 @@ export function MiniPlayer(props: MiniPlayerProps) {
+     return () => clearTimeout(timer);
+   }, [room]);
+   if (dock) return <DockedPlayer {...props} dock={dock} />;
+-  return room ? <CornerPlayer {...props} /> : null;
++  return room ? <CornerPlayer {...props} /> : <BetweenDocks {...props} />;
++}
++
++/** No room on the screen: the app's video in no box, and none of it shown. */
++const NOWHERE: VideoFrame = {
++  x: 0,
++  y: 0,
++  width: 0,
++  height: 0,
++  draggable: false,
++  hidden: true,
++  animate: false,
++  radius: 0,
++  bottomRadius: 0,
++  subtitles: false,
++};
++
++/**
++ * The app's video as a docked player goes. Still small, the next one places
++ * it, so it never fills the screen between them; closed, the app has the stop
++ * first, which hides it, and then the whole screen back for the next title.
++ * A frame of none at once filled the screen with a TV's live channel for the
++ * wait between pages, until it stopped (AIOStreamsTVOS).
++ */
++function letGo(setFrame: PlayerController['setFrame']) {
++  if (!setFrame) return;
++  const open = playbackNow();
++  if (open?.mini) return;
++  if (open) setFrame(null);
++  else setTimeout(() => setFrame(null));
++}
++
++/** A TV between one page's preview and the next: the video waits unseen. */
++function BetweenDocks({ player }: MiniPlayerProps) {
++  const setFrame = player?.setFrame;
++  const latestSetFrame = React.useRef(setFrame);
++  latestSetFrame.current = setFrame;
++  const framed = !!setFrame;
++  React.useEffect(() => {
++    if (framed) latestSetFrame.current?.(NOWHERE);
++  }, [framed]);
++  React.useEffect(() => () => letGo(latestSetFrame.current), []);
++  return null;
+ }
+ 
+ /**
+@@ -687,6 +731,7 @@ function DockedPlayer({
+   onVideoPlace,
+ }: MiniPlayerProps & { dock: HTMLElement }) {
+   const box = useBoxOf(dock);
++  const covered = useCovered(box);
+   const loading = useLoading(player);
+   const shown = !error && !loading && box.width > 0;
+   const radius = React.useMemo(
+@@ -700,21 +745,23 @@ function DockedPlayer({
+     () => ({
+       ...box,
+       draggable: false,
+-      // Beneath the page, so what opens over the preview covers it.
+-      hidden: true,
++      // Beneath the page, so what opens over the preview covers it. On an Apple TV the app cuts the
++      // video's box out of the page itself, until something opens over it (AIOStreamsTVOS).
++      hidden: !appleTv() || covered || !shown,
+       animate: false,
+       radius,
+       bottomRadius: radius,
+       subtitles: true,
+     }),
+-    [box, radius]
++    [box, covered, shown, radius]
+   );
+   const framed = !!setFrame;
+   React.useEffect(() => {
+     if (framed) latestSetFrame.current?.(frame);
+   }, [framed, frame]);
+-  React.useEffect(() => () => latestSetFrame.current?.(null), []);
+-  useVideoHole(framed && shown ? box : null, radius);
++  React.useEffect(() => () => letGo(latestSetFrame.current), []);
++  // The page's own hole left video covered on the TV.
++  useVideoHole(framed && shown && !appleTv() ? box : null, radius);
+   React.useLayoutEffect(() => setDockedVideoShown(shown), [shown]);
+   React.useLayoutEffect(() => () => setDockedVideoShown(false), []);
+   React.useEffect(
