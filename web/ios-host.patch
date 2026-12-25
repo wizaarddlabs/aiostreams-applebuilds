@@ -931,33 +931,6 @@ index 927c4d00c..af2aca442 100644
 +    </>
 +  );
 +}
-diff --git a/packages/web/src/app/settings/theme.tsx b/packages/web/src/app/settings/theme.tsx
-index 08e98c235..88fdb8d8e 100644
---- a/packages/web/src/app/settings/theme.tsx
-+++ b/packages/web/src/app/settings/theme.tsx
-@@ -23,7 +23,7 @@ import {
-   type ArtPage,
-   type GlassSurface,
- } from '@/lib/settings';
--import { canRefract } from '@/components/shell/glass-surface';
-+import { offersLiquid } from '@/components/shell/glass-surface';
- import { useServerInfo } from '@/lib/jellyfin/server-info';
- import { focusOn, keyboardFocus } from '@/lib/input';
- import { SettingsCard } from './_components/settings-card';
-@@ -191,11 +191,11 @@ export function ThemeSection() {
-           options={[
-             { value: 'solid', label: t`Solid` },
-             { value: 'frosted', label: t`Frosted glass` },
--            ...(canRefract
-+            ...(offersLiquid()
-               ? [{ value: 'liquid', label: t`Liquid glass` }]
-               : []),
-           ]}
--          value={surface === 'liquid' && !canRefract ? 'frosted' : surface}
-+          value={surface === 'liquid' && !offersLiquid() ? 'frosted' : surface}
-           onValueChange={(value) => setSurface(value as GlassSurface)}
-         />
-         {artBackground.length > 0 && surface !== 'solid' && (
 diff --git a/packages/web/src/bridge/index.ts b/packages/web/src/bridge/index.ts
 index 64e3473df..7a545a975 100644
 --- a/packages/web/src/bridge/index.ts
@@ -1086,72 +1059,6 @@ index c6201e2df..229c7a74a 100644
              <Switch
                side="right"
                label={t`Also send to the developer`}
-diff --git a/packages/web/src/components/shell/glass-surface.tsx b/packages/web/src/components/shell/glass-surface.tsx
-index c2c8929a1..e430a0955 100644
---- a/packages/web/src/components/shell/glass-surface.tsx
-+++ b/packages/web/src/components/shell/glass-surface.tsx
-@@ -9,6 +9,13 @@ export const canRefract =
-   CSS.supports('backdrop-filter', 'url(#a)') &&
-   (!!currentHost().renderer?.active || /Chrome\//.test(navigator.userAgent));
- 
-+/**
-+ * Where Liquid glass is offered: drawn in full where it can bend, and in the
-+ * iOS app with its rim and clear tint, as WebKit draws no filter behind.
-+ */
-+export const offersLiquid = () =>
-+  canRefract || currentHost().name === 'ios-app';
-+
- interface Lens {
-   start: string;
-   end: string;
-@@ -130,6 +137,20 @@ interface Shape {
- const sameShape = (a: Shape, b: Shape) =>
-   a.width === b.width && a.height === b.height && a.radius === b.radius;
- 
-+/**
-+ * Liquid glass where nothing behind can bend: clear, the page barely softened
-+ * and a touch darker so labels stay readable, with no frost or grain.
-+ */
-+const CLEAR_GLASS: React.CSSProperties = {
-+  backdropFilter: 'blur(1.5px) saturate(1.7) brightness(0.88)',
-+  WebkitBackdropFilter: 'blur(1.5px) saturate(1.7) brightness(0.88)',
-+  backgroundColor: 'rgb(255 255 255 / 0.03)',
-+  backgroundImage:
-+    'linear-gradient(to bottom, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0) 45%)',
-+  // Labels over a bright picture, as the system's own glass keeps them legible.
-+  textShadow: '0 1px 3px rgb(0 0 0 / 0.55)',
-+};
-+
- /**
-  * What a navigation bar sits on: the app's own background, or glass, frosted
-  * or with a bending rim where set and drawable.
-@@ -142,6 +163,7 @@ export function GlassSurface({
- }: React.HTMLAttributes<HTMLDivElement>) {
-   const [look] = useSetting(settings.theme.glassSurface);
-   const liquid = look === 'liquid' && canRefract;
-+  const rimOnly = look === 'liquid' && !canRefract && offersLiquid();
-   const ref = React.useRef<HTMLDivElement>(null);
-   const [shape, setShape] = React.useState<Shape>();
-   const id = `lens-${React.useId().replace(/[^\w-]/g, '')}`;
-@@ -179,10 +201,16 @@ export function GlassSurface({
-   return (
-     <div
-       ref={ref}
--      data-surface={map ? 'liquid' : look === 'solid' ? 'solid' : 'frosted'}
-+      data-surface={
-+        map || rimOnly ? 'liquid' : look === 'solid' ? 'solid' : 'frosted'
-+      }
-       className={cn('glass-surface', className)}
-       style={
--        map ? { ...style, backdropFilter: `blur(2px) url(#${id})` } : style
-+        map
-+          ? { ...style, backdropFilter: `blur(2px) url(#${id})` }
-+          : rimOnly
-+            ? { ...style, ...CLEAR_GLASS }
-+            : style
-       }
-       {...props}
-     >
 diff --git a/packages/web/src/components/shell/nav/mobile-nav.tsx b/packages/web/src/components/shell/nav/mobile-nav.tsx
 index e911489f8..98ac60cfd 100644
 --- a/packages/web/src/components/shell/nav/mobile-nav.tsx
@@ -5654,83 +5561,13 @@ index 3348bf954..5b59903dd 100644
 +msgid "Upscales live channels below 1080p, from iOS 26: SD channels with the device's super resolution, 720p with Lanczos. An upscaled channel plays Dolby Digital Plus Atmos without its heights, and its first seconds can play before the upscaling starts. HDR channels stay as they are. Takes effect from the next channel you tune to. Catch-up programmes follow it too."
 +msgstr "从 iOS 26 起，提升 1080p 以下直播频道的画质：SD 频道使用设备的超分辨率，720p 使用 Lanczos。提升画质的频道播放 Dolby Digital Plus Atmos 时不含高度声道，开头几秒可能在提升开始前播放。HDR 频道保持原样。从你切换到的下一个频道开始生效。回看节目也遵循此设置。"
 diff --git a/packages/web/src/styles.css b/packages/web/src/styles.css
-index 00fbc2e4f..ea2302cc9 100644
+index 00fbc2e4f..a1ed367a6 100644
 --- a/packages/web/src/styles.css
 +++ b/packages/web/src/styles.css
-@@ -507,6 +507,140 @@ html[data-art-wash][data-art-glass='liquid']:not(.playing)
+@@ -507,6 +507,70 @@ html[data-art-wash][data-art-glass='liquid']:not(.playing)
      inset -12px -12px 24px -16px rgb(0 0 0 / 0.32),
      0 12px 32px -12px rgb(0 0 0 / 0.6);
  }
-+/*
-+ * Liquid glass in the iOS app, where nothing behind can bend: clear rather than
-+ * frosted, the light catching its top edge and running off down its sides, with
-+ * a sheen across it. Cards, tabs and fields sit over the artwork, which is
-+ * already blurred, so they barely soften it; menus and sheets over the page
-+ * soften more, to stay readable.
-+ */
-+html[data-host='ios-app'][data-art-wash][data-art-glass='liquid']:not(.playing)
-+  :is(
-+    .UI-Popover__root,
-+    .UI-DropdownMenu__root,
-+    .UI-DropdownMenu__subContent,
-+    .UI-ContextMenu__root,
-+    .UI-Select__content,
-+    .UI-Tooltip__root,
-+    .UI-Modal__content,
-+    .UI-Drawer__content,
-+    .over-art[data-ui='settings-card-body'],
-+    .over-art[data-ui='settings-tab-group'],
-+    .over-art[data-ui='pill-tabs']
-+  ) {
-+  background-color: rgb(255 255 255 / 0.02);
-+  background-image:
-+    linear-gradient(
-+      125deg,
-+      rgb(255 255 255 / 0.16) 0%,
-+      rgb(255 255 255 / 0.04) 22%,
-+      rgb(255 255 255 / 0) 45%,
-+      rgb(255 255 255 / 0) 70%,
-+      rgb(255 255 255 / 0.06) 100%
-+    ),
-+    linear-gradient(to bottom, rgb(255 255 255 / 0.07), rgb(255 255 255 / 0) 30%);
-+  border-color: rgb(255 255 255 / 0.14);
-+  border-top-color: rgb(255 255 255 / 0.42);
-+  border-bottom-color: rgb(255 255 255 / 0.08);
-+  box-shadow:
-+    inset 0 1px 0 rgb(255 255 255 / 0.35),
-+    inset 1px 0 0 rgb(255 255 255 / 0.12),
-+    inset -1px 0 0 rgb(255 255 255 / 0.06),
-+    inset 0 -1px 0 rgb(255 255 255 / 0.05),
-+    inset 0 0 18px rgb(255 255 255 / 0.05),
-+    0 16px 40px -16px rgb(0 0 0 / 0.45);
-+  backdrop-filter: blur(2px) saturate(1.8) brightness(1.06);
-+}
-+/* Rows are parted by a hairline of light, not a dark band. */
-+html[data-host='ios-app'][data-art-wash][data-art-glass='liquid']:not(.playing)
-+  [data-ui='settings-tab-group']
-+  > * + * {
-+  border-color: rgb(255 255 255 / 0.08) !important;
-+  border-top-width: 1px !important;
-+}
-+html[data-host='ios-app'][data-art-wash][data-art-glass='liquid']:not(.playing)
-+  :is(
-+    .UI-Popover__root,
-+    .UI-DropdownMenu__root,
-+    .UI-DropdownMenu__subContent,
-+    .UI-ContextMenu__root,
-+    .UI-Select__content,
-+    .UI-Tooltip__root,
-+    .UI-Modal__content,
-+    .UI-Drawer__content
-+  ) {
-+  background-color: rgb(16 16 22 / 0.16);
-+  backdrop-filter: blur(9px) saturate(1.9) brightness(0.92);
-+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
-+}
-+html[data-host='ios-app'][data-art-wash][data-art-glass='liquid']:not(.playing)
-+  .UI-Input__root {
-+  --paper: rgb(0 0 0 / 0.14);
-+}
 +/* The iOS app draws this bar as the system's glass; the page's stays, unseen, to be tapped. */
 +[data-ui='mobile-nav'][data-native] .glass-surface {
 +  background: none !important;
