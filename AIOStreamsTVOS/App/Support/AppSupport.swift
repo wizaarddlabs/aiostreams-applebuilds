@@ -361,6 +361,12 @@ enum AppAnswers {
         let matching = window.map { $0.avDisplayManager.isDisplayCriteriaMatchingEnabled ? "on" : "off" } ?? "unknown"
         var lines = player?.report ?? ["Player: not started"]
         lines.append("Match Content: \(matching)")
+        let events = EngineLogBook.recentAudioEvents
+        if !events.isEmpty {
+            lines.append("")
+            lines.append("Audio across videos (# identifies a load), newest last:")
+            lines += events
+        }
         let stalls = EngineLogBook.recentStalls
         if !stalls.isEmpty {
             lines.append("")

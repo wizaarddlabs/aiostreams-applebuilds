@@ -9,9 +9,8 @@ import Foundation
  * a video starts, as AVKit does. Activating it at launch pins the HDMI route
  * to what the link reported then, and with Continuous Audio Connection off
  * that is 2 channels: multichannel PCM (lossless TrueHD and DTS-HD, rendered
- * Atmos beds) then plays downmixed (AetherEngine#24). The engine leaves
- * activation to the host on its native AVPlayer path, which has no
- * AVPlayerViewController here, so the app does it.
+ * Atmos beds) then plays downmixed (AetherEngine#24). The app activates early for the primer and
+ * the engine activates the native path again just before playback.
  */
 enum AudioOutput {
     /// What the engine declares on tvOS: movie playback, long-form audio, multichannel.
@@ -43,13 +42,15 @@ enum AudioOutput {
      * Activates the session off the main thread, as it can block, and asks
      * for every channel the route takes. Calls back on the main thread.
      */
-    static func activate(_ done: @escaping () -> Void) {
+    static func activate(load: Int, _ done: @escaping () -> Void) {
         queue.async {
             let session = AVAudioSession.sharedInstance()
             do {
                 if session.category != .playback { declare() }
                 try session.setActive(true)
+                EngineLogBook.audioEvent("#\(load) app activation succeeded")
             } catch {
+                EngineLogBook.audioEvent("#\(load) app activation failed (\((error as NSError).code))")
                 NSLog("[audio] activate: %@", error.localizedDescription)
             }
             widenNow()
@@ -250,6 +251,21 @@ enum AudioOutput {
         }
     }
 
+    /// Sample off the main thread. A queued sample can outlive its video, so check the
+    /// load again before retaining it. Only port types belong in the history.
+    static func sampleRoute(_ done: @escaping (String) -> Void) {
+        queue.async {
+            let session = AVAudioSession.sharedInstance()
+            let outputs = session.currentRoute.outputs.map { portName($0.portType) }
+            let route = outputs.isEmpty ? "no output" : outputs.joined(separator: ", ")
+            let channels = "\(session.outputNumberOfChannels)/\(session.maximumOutputNumberOfChannels) ch"
+            let timing = String(format: "%.0f Hz, %.0f ms latency", session.sampleRate, session.outputLatency * 1000)
+            let summary = "\(route), \(channels), requested \(session.preferredOutputNumberOfChannels), \(timing)"
+                + ", \(session.category.rawValue), \(session.mode.rawValue)"
+            DispatchQueue.main.async { done(summary) }
+        }
+    }
+
     /// Where the sound goes and how many channels it takes, for the diagnostics.
     static var routeSummary: String {
         let session = AVAudioSession.sharedInstance()
@@ -351,6 +367,7 @@ enum EngineLogBook {
     static func install() {
         EngineLog.handler = { line in
             NSLog("[aether] %@", line)
+            recordSessionMessage(line)
             let lower = line.lowercased()
             if lower.contains(producerSlowWords) {
                 lock.lock()
@@ -526,6 +543,44 @@ enum EngineLogBook {
         lock.lock()
         defer { lock.unlock() }
         return subtitles
+    }
+
+    /// Keep a few starts even when loading and subtitle logs roll over after a retry.
+    private static var audioHistory: [String] = []
+    private static let audioClock: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "HH:mm:ss.SSS"
+        return format
+    }()
+
+    static func audioEvent(_ message: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        audioHistory.append("\(audioClock.string(from: Date())) \(message.prefix(300))")
+        if audioHistory.count > 40 { audioHistory.removeFirst() }
+    }
+
+    /// The engine logs an attempt before setActive and only logs a result on error.
+    /// Keep fixed labels here so error descriptions and source addresses never carry over.
+    private static func recordSessionMessage(_ line: String) {
+        if line.hasPrefix("[AetherEngine] AE#1110: native path activates") {
+            audioEvent("Native activation requested")
+        } else if line.hasPrefix("[AetherEngine] AE#1110: native audio session activation error") {
+            audioEvent("Native activation failed")
+        } else if line.hasPrefix("[AetherEngine] AVAudioSession deactivated on final teardown") {
+            audioEvent("Session released")
+        } else if line.hasPrefix("[AetherEngine] AVAudioSession deactivate on teardown failed") {
+            audioEvent("Session release failed")
+        } else if line.hasPrefix("[SharedOutput] release dropped") {
+            audioEvent("Session release skipped")
+        }
+    }
+
+    static var recentAudioEvents: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return audioHistory
     }
 
     /// Stalls across videos, apart from the audio and loading lines so those can't push them out.

@@ -272,7 +272,16 @@ in the app menu. The last 10 stalls across videos are also listed apart from the
 log, with the time and the video, so its audio and loading lines can't push them out. Once a video
 stops, ends or fails, the report keeps it as **Last video**: its name, how it ended and where, its
 tracks, route, playback health and stalls as they stood then. It shows while nothing plays, and stays
-until another video stops or the app quits. The engine's log itself keeps only its last 20 audio and loading lines. The source is read over one held connection by default (AetherEngine's
+until another video stops or the app quits. The engine's log itself keeps only its last 20 audio and loading lines.
+
+**Audio across videos** keeps the last 40 events in memory until the app quits. If sound goes missing,
+save a report before leaving playback if possible. If you already reopened the video, look for the
+previous load number. Compare app and AVPlayer mute and volume at the first picture, the output type,
+channel counts, sample rate and latency. These levels describe the players, not the TV's volume.
+Native activation is a request. A release or activation error near the next start can help explain
+what happened, but these events alone cannot confirm sound reached the speakers.
+
+The source is read over one held connection by default (AetherEngine's
 `heldSourceConnection`, HTTP/1.1 only), rather than ranged requests that start again at least
 every 128 MB, every dozen seconds of a remux. Either way, a connection that runs below the video's
 average rate for 8 seconds while the player waits on it is replaced by a new one (three in a row,
