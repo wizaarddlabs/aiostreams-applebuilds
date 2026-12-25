@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the AIOStreams web app's standalone bundle with the iOS host patch and copies it into
-# AIOStreams/Resources/web, where the app serves it from at aiostreams://localhost/.
+# AIOStreams/Resources/web, where the app's renderer draws it from.
 #
 #   scripts/build-web.sh              # the pinned commit below
 #   AIOSTREAMS_REF=main scripts/build-web.sh
@@ -24,7 +24,8 @@ git -C "$src" apply --3way "$here/web/ios-host.patch"
 (
   cd "$src"
   pnpm install --frozen-lockfile --filter "@aiostreams/web..."
-  pnpm -F @aiostreams/web build:standalone
+  # Without the WebGPU player and WebAssembly, which the renderer doesn't have, as upstream's Apple app builds it.
+  LEAVE_OUT=webgpu-player,wasm pnpm -F @aiostreams/web build:standalone
 )
 
 # The build doesn't type-check, so a patch that merges into code declaring a name twice still

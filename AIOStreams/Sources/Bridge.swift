@@ -1,43 +1,47 @@
 import Foundation
-import WebKit
 
-/// The page's `window.aiostreamsApp`: the desktop and Android apps' protocol (version 2),
-/// carried by a WebKit message handler one way and `evaluateJavaScript` the other.
+/// The page's `window.aiostreamsApp`: the desktop and Android apps' protocol (version 2), carried
+/// by the renderer's port (`window.aiostreamsHost`), whose messages are JSON text both ways.
 @MainActor
 final class Bridge: NSObject {
-    static let handlerName = "aiostreams"
+    /// The port the renderer gives the page, as upstream's Apple app names it.
+    static let port = "aiostreamsHost"
 
-    weak var webView: WKWebView?
+    /// Hands text to the page (`RendererView.send`).
+    var post: (String) -> Void = { _ in }
     var onMessage: (String, [String: Any]) -> Void = { _, _ in }
+    /// The page has said hello: it has started, and hears what is sent to it.
+    var onConnect: () -> Void = {}
     /// Whether a page has said hello since it last loaded.
     private(set) var connected = false
-
-    func install(into controller: WKUserContentController) {
-        controller.add(WeakHandler(self), name: Self.handlerName)
-    }
-
-    /// The bridge's script, built afresh for each page load (RootViewController's `installScripts`): its facts
-    /// are read as it's built, and the clock's 12- or 24-hour choice (`hours24`) can change while the app runs.
-    func userScript() -> WKUserScript {
-        WKUserScript(source: Self.script(), injectionTime: .atDocumentStart, forMainFrameOnly: true)
-    }
+    /// Scripts sent to run (`run`) whose answers are still to come, by number.
+    private var waiting: [Int: (Any?) -> Void] = [:]
+    private var nextRun = 0
 
     func pageLoading() {
         connected = false
+        let dropped = waiting.values
+        waiting.removeAll()
+        for answer in dropped { answer(nil) }
     }
 
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        // Only the bundled page's own frame speaks to the app.
-        guard message.frameInfo.isMainFrame,
-              message.frameInfo.securityOrigin.protocol == WebAssets.scheme,
-              let text = message.body as? String,
-              let data = text.data(using: .utf8),
+    func receive(_ text: String) {
+        guard let data = text.data(using: .utf8),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let type = json["type"] as? String
         else { return }
-        if type == "hello" {
+        switch type {
+        case "hello":
             connected = true
+            onConnect()
             return
+        case "app-ran":
+            if let id = JSON.number(json["id"]).map { Int($0) }, let answer = waiting.removeValue(forKey: id) {
+                answer(json["value"] is NSNull ? nil : json["value"])
+            }
+            return
+        default:
+            break
         }
         // Streams of torrents and usenet releases, which the engine answers itself.
         if EngineHost.available, EngineHost.handles(type) {
@@ -48,13 +52,27 @@ final class Bridge: NSObject {
     }
 
     func send(_ message: [String: Any]) {
-        guard let webView, let json = JSON.encode(message) else { return }
-        webView.evaluateJavaScript("window.__aiostreamsAppReceive && window.__aiostreamsAppReceive(\(json));")
+        guard let json = JSON.encode(message) else { return }
+        post(json)
     }
 
     /// A message that is already JSON, such as the engine's.
     func send(json: String) {
-        webView?.evaluateJavaScript("window.__aiostreamsAppReceive && window.__aiostreamsAppReceive(\(json));")
+        post(json)
+    }
+
+    /**
+     * Runs a script in the page, which a web view did with `evaluateJavaScript`, and hands back what it
+     * comes to: a string, number or flag, or nil (nothing, an error, or the page reloading first).
+     */
+    func run(_ script: String, answer: ((Any?) -> Void)? = nil) {
+        var message: [String: Any] = ["type": "app-run", "script": script]
+        if let answer {
+            nextRun += 1
+            waiting[nextRun] = answer
+            message["id"] = nextRun
+        }
+        send(message)
     }
 
     private static func literal(_ value: String) -> String {
@@ -66,24 +84,46 @@ final class Bridge: NSObject {
         !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "").contains("a")
     }
 
-    private static func script() -> String {
+    /// The bridge's script, built afresh for each start: its facts are read as it's built, and the clock's
+    /// 12- or 24-hour choice (`hours24`) can change while the app runs.
+    static func script() -> String {
         """
         (() => {
-          if (window.top !== window || window.aiostreamsApp) return;
-          const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(handlerName);
-          if (!handler) return;
+          if (window.aiostreamsApp) return;
+          const port = window.\(port);
+          if (!port) return;
           const listeners = new Set();
-          const send = (message) => handler.postMessage(JSON.stringify(message));
-          Object.defineProperty(window, '__aiostreamsAppReceive', {
-            value(message) {
-              for (const listener of listeners) {
-                try {
-                  listener(message);
-                } catch (error) {
-                  console.error(error);
-                }
+          const send = (message) => port.postMessage(JSON.stringify(message));
+          const deliver = (message) => {
+            for (const listener of listeners) {
+              try {
+                listener(message);
+              } catch (error) {
+                console.error(error);
               }
-            },
+            }
+          };
+          // What the app runs in the page (Bridge.run), where a web view had evaluateJavaScript.
+          const run = (message) => {
+            let value = null;
+            try {
+              value = (0, eval)(message.script);
+            } catch (error) {
+              console.warn('app script: ' + error);
+            }
+            if (message.id === undefined) return;
+            if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') value = null;
+            send({ type: 'app-ran', id: message.id, value });
+          };
+          port.addEventListener('message', (event) => {
+            let message;
+            try {
+              message = JSON.parse(event.data);
+            } catch {
+              return;
+            }
+            if (message && message.type === 'app-run') run(message);
+            else deliver(message);
           });
           window.aiostreamsApp = Object.freeze({
             protocol: 2,
@@ -157,20 +197,5 @@ final class Bridge: NSObject {
           send({ type: 'hello' });
         })();
         """
-    }
-}
-
-/// WebKit holds its message handlers strongly; this keeps the bridge free to go.
-private final class WeakHandler: NSObject, WKScriptMessageHandler {
-    weak var target: Bridge?
-
-    init(_ target: Bridge) {
-        self.target = target
-    }
-
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        MainActor.assumeIsolated {
-            target?.userContentController(controller, didReceive: message)
-        }
     }
 }

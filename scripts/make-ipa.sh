@@ -53,6 +53,8 @@ if [ "${HEIGHT_CHANNELS:-on}" = on ]; then
 else
   engine=AetherEngineFeatures
 fi
+# The renderer the page is drawn with (web/renderer.pin).
+scripts/fetch-renderer.sh
 sed "s#path: Packages/AetherEngineFeatures#path: Packages/$engine#" project.yml > project.gen.yml
 xcodegen generate --spec project.gen.yml
 rm -f project.gen.yml

@@ -1,11 +1,11 @@
 import AetherEngineFeatures
+import Renderer
 import SafariServices
 import UIKit
-import WebKit
 
 /// The video beneath, the subtitles over it, and the page on top drawing every screen and the player's controls.
 @MainActor
-final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
+final class RootViewController: UIViewController, @preconcurrency RendererViewListener, UIGestureRecognizerDelegate {
     private let engine: AetherEngine
     private let videoView = AetherPlayerView()
     private let overlay = SubtitleOverlayView()
@@ -21,7 +21,13 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
     /// The iPad's back swipe, from the window's edge rather than the screen's.
     private var windowEdgeSwipe: UIPanGestureRecognizer?
     private static let edgeBand: CGFloat = 24
-    private var webView: WKWebView!
+    /// The page, drawn by the renderer over the video, which it leaves clear where the video shows.
+    private let page = PageView()
+    private var pageStarted = false
+    /// Times the renderer gave up on the page since it last said hello.
+    private var pageFailures = 0
+    /// Presses the page took, whose ends go to it too.
+    private var heldPresses: Set<UIPress> = []
     /// The bottom bar as the system's Liquid glass, over the page's own unseen one.
     private var nativeBar: NativeBar!
     private var player: PlayerChannel!
@@ -64,33 +70,16 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
         root.addSubview(stats)
         levels.install(in: root)
 
-        let configuration = WKWebViewConfiguration()
-        configuration.setURLSchemeHandler(WebAssets(thumbnails: thumbnails), forURLScheme: WebAssets.scheme)
-        configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
-        configuration.applicationNameForUserAgent = "AIOStreams-iOS/\(AppInfo.version)"
-        configuration.websiteDataStore = .default()
-        bridge.install(into: configuration.userContentController)
-        installScripts(configuration.userContentController)
+        page.isSeeThrough = true
+        page.backgroundColor = .clear
+        // Safari's Web Inspector reaches the page's scripts, as it reached the web view.
+        page.isInspectable = true
+        page.listener = self
+        page.run = { [weak self] script, answer in self?.bridge.run(script, answer: answer) }
+        bridge.post = { [weak page] text in page?.send(text) }
+        Haptics.shared.attach(to: page)
 
-        let webView = FullBleedWebView(frame: .zero, configuration: configuration)
-        webView.isOpaque = false
-        webView.backgroundColor = .clear
-        webView.scrollView.backgroundColor = .clear
-        webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.scrollView.bounces = false
-        // WebKit's own back swipe slides the page off over a blank web view while the last page
-        // loads again; the page's own back slide, fed by the edge swipes below, shows it at once.
-        webView.allowsBackForwardNavigationGestures = false
-        webView.allowsLinkPreview = false
-        webView.isInspectable = true
-        webView.navigationDelegate = self
-        webView.uiDelegate = self
-        self.webView = webView
-        bridge.webView = webView
-        Haptics.shared.attach(to: webView)
-
-        for view in [webView] as [UIView] {
+        for view in [page] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
             NSLayoutConstraint.activate([
@@ -100,7 +89,7 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 view.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             ])
         }
-        let bar = NativeBar(webView: webView)
+        let bar = NativeBar(webView: page)
         bar.frame = root.bounds
         bar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         root.addSubview(bar)
@@ -117,7 +106,7 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
         player = PlayerChannel(engine: engine, overlay: overlay, thumbnails: thumbnails) { [weak self] message in
             self?.bridge.send(message)
         }
-        stage.web = webView
+        stage.web = page
         player.showVideo = { [weak self] shown in
             self?.stage.show(shown)
             self?.overlay.isHidden = !shown
@@ -131,15 +120,13 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
             let swipe = UIPanGestureRecognizer(target: self, action: #selector(backSwipe(_:)))
             swipe.maximumNumberOfTouches = 1
             swipe.delegate = self
-            webView.addGestureRecognizer(swipe)
-            webView.scrollView.panGestureRecognizer.require(toFail: swipe)
+            page.addGestureRecognizer(swipe)
             windowEdgeSwipe = swipe
         } else {
             for edge in [UIRectEdge.left, .right] {
                 let swipe = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(backSwipe(_:)))
                 swipe.edges = edge
-                webView.addGestureRecognizer(swipe)
-                webView.scrollView.panGestureRecognizer.require(toFail: swipe)
+                page.addGestureRecognizer(swipe)
             }
         }
         // Drags of the small video, which the page can't follow over the app's own video.
@@ -181,7 +168,18 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
         DownloadQueue.shared.send = { [weak self] message in self?.bridge.send(message) }
         bridge.onMessage = { [weak self] type, message in self?.handle(type, message) }
         EngineHost.shared.send = { [weak self] json in self?.bridge.send(json: json) }
-        loadPage(DemoMode.startURL ?? WebAssets.startURL)
+        bridge.onConnect = { [weak self] in
+            guard let self else { return }
+            pageFailures = 0
+            // A started page learns where the status column is again.
+            page.applyColumn()
+            WebKitStorage.moved()
+        }
+        Task { [weak self] in
+            // Sign-ins and settings the web view had saved go back first, the once.
+            let seed = await WebKitStorage.seedScript()
+            self?.startPage(seed: seed)
+        }
         stuckTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkStuck() }
         }
@@ -205,7 +203,7 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
         return r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9;
       };
       if ([...document.querySelectorAll('.UI-LoadingOverlay__overlay')].some(big)) return true;
-      return !document.body || (!document.body.innerText.trim() && !document.querySelector('video'));
+      return !document.body || !(document.body.innerText || document.body.textContent || '').trim();
     })()
     """
 
@@ -224,7 +222,7 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
             return
         }
         probing = true
-        webView.evaluateJavaScript(Self.stuckProbe) { [weak self] result, _ in
+        bridge.run(Self.stuckProbe) { [weak self] result in
             guard let self else { return }
             probing = false
             noteStuck((result as? Bool) == true)
@@ -263,12 +261,9 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     private func resetWebData() {
         AppLog.warn("app", "clearing the page's saved data")
-        let store = webView.configuration.websiteDataStore
-        store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { [weak self] in
-            guard let self else { return }
-            player?.pageLoading()
-            loadPage(WebAssets.startURL)
-        }
+        stopPage()
+        if let folder = PageStart.dataFolder { try? FileManager.default.removeItem(at: folder) }
+        DispatchQueue.main.async { [weak self] in self?.startPage() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -282,11 +277,11 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
     /// The finger's share of the width, which the page moves by; let go past a third, or flicked,
     /// it goes back, else it slides home again. Full screen, the player keeps the edges.
     @objc private func backSwipe(_ swipe: UIPanGestureRecognizer) {
-        let width = max(webView.bounds.width, 1)
+        let width = max(page.bounds.width, 1)
         let fromRight = (swipe as? UIScreenEdgePanGestureRecognizer).map { $0.edges == .right }
             ?? (swipeStart(swipe) > width / 2)
         let sign: CGFloat = fromRight ? -1 : 1
-        let progress = min(max(sign * swipe.translation(in: webView).x / width, 0), 1)
+        let progress = min(max(sign * swipe.translation(in: page).x / width, 0), 1)
         switch swipe.state {
         case .began:
             guard !fullscreen else {
@@ -298,7 +293,7 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
         case .changed:
             bridge.send(["type": "back-gesture", "event": "move", "progress": progress])
         case .ended:
-            let flicked = sign * swipe.velocity(in: webView).x > 600
+            let flicked = sign * swipe.velocity(in: page).x > 600
             if progress > 0.33 || (flicked && progress > 0.05) {
                 bridge.send(["type": "back"])
             } else {
@@ -316,19 +311,19 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
     /// Only a drag that starts on the small video, where the page lets it be dragged.
     /// Where a swipe's finger came down, across the page.
     private func swipeStart(_ swipe: UIPanGestureRecognizer) -> CGFloat {
-        swipe.location(in: webView).x - swipe.translation(in: webView).x
+        swipe.location(in: page).x - swipe.translation(in: page).x
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if let swipe = windowEdgeSwipe, gestureRecognizer === swipe {
             // A sideways pan inward from within a finger's width of the window's left or right edge.
-            let start = swipeStart(swipe), width = webView.bounds.width, velocity = swipe.velocity(in: webView)
+            let start = swipeStart(swipe), width = page.bounds.width, velocity = swipe.velocity(in: page)
             guard !fullscreen, abs(velocity.x) > abs(velocity.y) else { return false }
             return (start <= Self.edgeBand && velocity.x > 0) || (start >= width - Self.edgeBand && velocity.x < 0)
         }
         guard gestureRecognizer is UIPanGestureRecognizer, gestureRecognizer.view === view else { return true }
         guard let rect = stage.draggableRect else { return false }
-        return rect.contains(gestureRecognizer.location(in: webView))
+        return rect.contains(gestureRecognizer.location(in: page))
     }
 
     /// The page reads where the video was let go and docks it in the nearest corner.
@@ -339,7 +334,7 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
             bridge.send(["type": "player-frame", "event": "grabbed"])
         case .changed, .ended, .cancelled:
             guard let start = dragFrom else { return }
-            let moved = pan.translation(in: webView)
+            let moved = pan.translation(in: page)
             let origin = CGPoint(x: start.x + moved.x, y: start.y + moved.y)
             stage.drag(to: origin)
             let done = pan.state != .changed
@@ -441,7 +436,7 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
         case "save-file":
             saveFile(name: message["name"] as? String ?? "file.txt", text: message["text"] as? String ?? "")
         case "restart":
-            reloadPage()
+            restartPage()
         case "log":
             let level = message["level"] as? String
             let text = message["message"] as? String ?? ""
@@ -462,7 +457,7 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     func openLink(_ url: URL) {
-        guard url.scheme == WebAssets.scheme else { return }
+        guard url.scheme == PageStart.linkScheme else { return }
         if linksReady, bridge.connected {
             bridge.send(["type": "link", "url": url.absoluteString])
         } else {
@@ -573,130 +568,119 @@ final class RootViewController: UIViewController, WKNavigationDelegate, WKUIDele
         }
     }
 
-    // MARK: - WKNavigationDelegate
+    // MARK: - The page
 
-    func webView(
-        _ webView: WKWebView,
-        decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
-    ) {
-        guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
-        let ours = url.scheme == WebAssets.scheme && url.host == "localhost"
-        // Frames the page embeds (trailers, sign-in pages) load in place; anything else leaves the app.
-        if ours || url.scheme == "about" || navigationAction.targetFrame?.isMainFrame == false {
-            return decisionHandler(.allow)
+    /**
+     * The scripts the page gets before its own, built afresh for each start, so the bridge's facts are read
+     * for each: the page's Time format on Automatic follows the clock's 12- or 24-hour choice (`hours24`), which
+     * can change in Settings while the app runs. What a web view ran once the document had loaded waits for it.
+     */
+    private func startScript(seed: String?) -> String {
+        let afterLoad = { (script: String) in
+            "document.addEventListener('DOMContentLoaded', () => { \(script) }, { once: true });"
         }
-        openExternally(url)
-        decisionHandler(.cancel)
+        return [
+            seed,
+            DemoMode.storageScript,
+            Bridge.script(),
+            PageView.columnStyle,
+            afterLoad(LaunchLogo.script),
+            afterLoad(Haptics.script),
+        ].compactMap { $0 }.joined(separator: "\n")
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        // A loaded page learns where the status column is again.
-        (webView as? FullBleedWebView)?.applyColumn()
-    }
-
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    /// Starts the page afresh, as a web view's load did.
+    private func startPage(seed: String? = nil) {
         nativeBar.reset()
         bridge.pageLoading()
         linksReady = false
         stuckSince = nil
         stuckOffered = false
-        player?.pageLoading()
         if fullscreen { setFullscreen(false) }
-    }
-
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        nativeBar.reset()
-        AppLog.warn("app", "the page's process ended; loading it again")
-        // On the player's page, the page opens the title again as it loads.
-        let path = webView.url?.path ?? ""
-        player?.pageLoading(reopens: path.hasPrefix("/play/") && !path.hasPrefix("/play/trailer/"))
-        reloadPage()
-    }
-
-    /**
-     * The scripts the page gets as it loads, the bridge's built afresh, so its facts are read for each load: the
-     * page's Time format on Automatic follows the clock's 12- or 24-hour choice (`hours24`), which can change in
-     * Settings while the app runs. WebKit can't replace one user script, so all go and come back in order.
-     */
-    private func installScripts(_ controller: WKUserContentController) {
-        controller.removeAllUserScripts()
-        controller.addUserScript(bridge.userScript())
-        controller.addUserScript(
-            WKUserScript(source: LaunchLogo.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-        )
-        controller.addUserScript(
-            WKUserScript(source: FullBleedWebView.columnStyle, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-        )
-        controller.addUserScript(
-            WKUserScript(source: Haptics.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-        )
-        controller.addUserScript(
-            WKUserScript(source: FullBleedWebView.noZoom, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-        )
-        if let seed = DemoMode.storageScript {
-            controller.addUserScript(WKUserScript(source: seed, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        guard let folder = PageStart.folder else {
+            return rendererDidFail("the web app is missing from the app")
         }
+        pageStarted = true
+        page.startFolder(
+            folder.path,
+            address: DemoMode.address ?? PageStart.address,
+            port: Bridge.port,
+            startScript: startScript(seed: seed)
+        )
     }
 
-    private func loadPage(_ url: URL) {
-        installScripts(webView.configuration.userContentController)
-        webView.load(URLRequest(url: url))
+    private func stopPage() {
+        guard pageStarted else { return }
+        pageStarted = false
+        player?.pageLoading()
+        page.stop()
+        // The renderer adds its views again with each start.
+        page.subviews.forEach { $0.removeFromSuperview() }
     }
 
-    private func reloadPage() {
-        installScripts(webView.configuration.userContentController)
-        webView.reload()
+    /// The page's Restart, which a web view's reload was; what the page last stored may still be on its way
+    /// to the disk, so the start waits a turn.
+    private func restartPage() {
+        stopPage()
+        DispatchQueue.main.async { [weak self] in self?.startPage() }
     }
 
-    // MARK: - WKUIDelegate
+    // MARK: - RendererViewListener
 
-    func webView(
-        _ webView: WKWebView,
-        createWebViewWith configuration: WKWebViewConfiguration,
-        for navigationAction: WKNavigationAction,
-        windowFeatures: WKWindowFeatures
-    ) -> WKWebView? {
-        if let url = navigationAction.request.url { openExternally(url) }
-        return nil
+    func rendererDidReceiveMessage(_ message: String) {
+        bridge.receive(message)
     }
 
-    func webView(
-        _ webView: WKWebView,
-        runJavaScriptAlertPanelWithMessage message: String,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping @MainActor @Sendable () -> Void
-    ) {
-        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { _ in completionHandler() })
-        present(alert, animated: true)
+    func rendererDidOpenLink(_ link: String) {
+        if let url = URL(string: link) { openExternally(url) }
     }
 
-    func webView(
-        _ webView: WKWebView,
-        runJavaScriptConfirmPanelWithMessage message: String,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping @MainActor @Sendable (Bool) -> Void
-    ) {
-        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in completionHandler(false) })
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { _ in completionHandler(true) })
-        present(alert, animated: true)
+    /// The page can't be shown: started again, as a web view's ended page process was, twice at most before
+    /// it next says hello.
+    func rendererDidFail(_ reason: String) {
+        AppLog.warn("app", "the page stopped: \(reason)")
+        nativeBar.reset()
+        pageFailures += 1
+        guard pageFailures <= 2, PageStart.folder != nil else {
+            stopPage()
+            let alert = UIAlertController(
+                title: String(localized: "AIOStreams could not start"),
+                message: reason,
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: String(localized: "Try again"), style: .default) { [weak self] _ in
+                self?.pageFailures = 0
+                self?.startPage()
+            })
+            if presentedViewController == nil { present(alert, animated: true) }
+            return
+        }
+        restartPage()
     }
 
-    func webView(
-        _ webView: WKWebView,
-        runJavaScriptTextInputPanelWithPrompt prompt: String,
-        defaultText: String?,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping @MainActor @Sendable (String?) -> Void
-    ) {
-        let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
-        alert.addTextField { $0.text = defaultText }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in completionHandler(nil) })
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak alert] _ in
-            completionHandler(alert?.textFields?.first?.text)
-        })
-        present(alert, animated: true)
+    // MARK: - Keys
+
+    /// A keyboard's keys go to the page, as a web view gave them; those it doesn't take go on.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let taken = presentedViewController == nil ? presses.filter { page.take($0, isDown: true) } : []
+        heldPresses.formUnion(taken)
+        let left = presses.subtracting(taken)
+        if !left.isEmpty { super.pressesBegan(left, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let left = releasePresses(presses)
+        if !left.isEmpty { super.pressesEnded(left, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let left = releasePresses(presses)
+        if !left.isEmpty { super.pressesCancelled(left, with: event) }
+    }
+
+    private func releasePresses(_ presses: Set<UIPress>) -> Set<UIPress> {
+        for press in heldPresses.intersection(presses) { _ = page.take(press, isDown: false) }
+        defer { heldPresses.subtract(presses) }
+        return presses.subtracting(heldPresses)
     }
 }

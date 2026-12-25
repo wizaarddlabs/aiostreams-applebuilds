@@ -38,9 +38,9 @@ enum DemoMode {
     }
 
     /// The bundled page at the route the launch asked for.
-    static var startURL: URL? {
+    static var address: String? {
         guard defaults.string(forKey: "demoServer") != nil else { return nil }
         let route = defaults.string(forKey: "demoRoute") ?? "/"
-        return URL(string: "\(WebAssets.startURL.absoluteString)#\(route)")
+        return "\(PageStart.address)#\(route)"
     }
 }

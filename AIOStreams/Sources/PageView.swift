@@ -1,45 +1,24 @@
+import Renderer
 import UIKit
-import WebKit
 
 /**
- * The page's web view, which fits the page to a status bar in a column down one side, as iPhone Duo
+ * The page, drawn by AIOStreams' renderer as upstream's Apple app draws it, which fits the page to a
+ * status bar in a column down one side, as iPhone Duo
  * has. iOS reports that column as a safe-area margin, and the page keeps out of it as it keeps out of
  * a notch (CSS `env(safe-area-inset-*)`): the column is a keep-out zone, so nothing the page shows can
  * sit under the clock. Two things go into it on purpose: the page's bar, docked there as a vertical
  * bar as Duo apps put their tab bar, and the hero's art, which runs under it to the edge rather than
  * leaving a dark strip.
  */
-final class FullBleedWebView: WKWebView {
-    /**
-     * No zooming, as in a native app: no pinch, no double tap (which would also hold back the
-     * player's double-tap seek while WebKit waited to see if it zoomed), and no zooming in on a text
-     * field whose type is under 16 px. A web view, unlike Safari, keeps to the viewport's
-     * `maximum-scale` and `user-scalable`, which the web app's own viewport (index.html) leaves out.
-     * The page still gets two fingers' touches, so the player's pinch between fit and fill works.
-     */
-    static let noZoom = """
-    (() => {
-      if (window.top !== window) return;
-      let meta = document.querySelector('meta[name="viewport"]');
-      if (!meta) {
-        meta = document.createElement('meta');
-        meta.name = 'viewport';
-        document.head.append(meta);
-      }
-      const kept = (meta.content || 'width=device-width, initial-scale=1.0, viewport-fit=cover')
-        .split(',')
-        .map((part) => part.trim())
-        .filter((part) => part && !/^(maximum-scale|minimum-scale|user-scalable)=/.test(part));
-      meta.content = [...kept, 'maximum-scale=1', 'user-scalable=no'].join(', ');
-    })();
-    """
+final class PageView: RendererView {
+    /// Runs a script in the page and hands back what it comes to (Bridge.run).
+    var run: (String, ((Any?) -> Void)?) -> Void = { _, _ in }
 
     /// What goes into the status column, and the few layers that don't read the safe area. Only
     /// under `data-status-column`, which the app sets on the page's root, so a screen with its status
     /// bar across the top keeps the bar at the bottom.
     static let columnStyle = """
     (() => {
-      if (window.top !== window) return;
       const css = `
         html[data-status-column] [data-ui='mobile-nav'] {
           left: auto !important; right: 0 !important; top: auto !important;
@@ -152,12 +131,12 @@ final class FullBleedWebView: WKWebView {
             script = "delete document.documentElement.dataset.statusColumn;"
                 + "document.documentElement.style.removeProperty('--status-column-width');"
         }
-        evaluateJavaScript(script)
+        run(script, nil)
         probe()
     }
 
     /// Logs the side margins the page actually has (its CSS `env(safe-area-inset-*)`), which tell
-    /// whether WebKit followed the margins given it.
+    /// whether the renderer followed the margins given it.
     func probe() {
         let measure = """
         (() => {
@@ -170,7 +149,7 @@ final class FullBleedWebView: WKWebView {
           return read;
         })()
         """
-        evaluateJavaScript(measure) { result, _ in
+        run(measure) { result in
             if let read = result as? String { AppLog.info("layout", read) }
         }
     }

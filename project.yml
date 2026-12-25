@@ -35,6 +35,8 @@ targets:
       # AIOStreams' torrent and usenet engine, a static library from scripts/build-engine.sh.
       - framework: build/AIOStreamsEngine.xcframework
         embed: false
+      # AIOStreams' renderer, which draws the page (scripts/fetch-renderer.sh), embedded in the app.
+      - framework: build/Renderer.xcframework
     info:
       path: AIOStreams/Info.plist
       properties:
@@ -46,6 +48,8 @@ targets:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, ar, de, el, es, fr, id, it, ms, pl, pt-BR, pt-PT, ro, tr, zh-Hans]
         LSRequiresIPhoneOS: true
+        # ProMotion screens' full rate for the renderer's page (AIOStreams/renderer's README).
+        CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen:
           UIColorName: ""
         UIApplicationSceneManifest:

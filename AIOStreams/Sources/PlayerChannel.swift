@@ -1795,9 +1795,10 @@ final class PlayerChannel {
             if current == self.generation, let image,
                let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.7) {
                 self.thumbnailCount += 1
-                let path = "/thumbnail/\(self.thumbnailCount).jpg"
-                self.thumbnails.put(path, jpeg)
-                self.send(["type": "player-thumbnail", "url": wanted.url, "positionMs": wanted.positionMs, "src": path])
+                // In the message itself, as upstream's Apple app sends it: the renderer has no address of the
+                // app's to fetch it from.
+                let src = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+                self.send(["type": "player-thumbnail", "url": wanted.url, "positionMs": wanted.positionMs, "src": src])
             }
             self.pumpThumbnails()
         }
