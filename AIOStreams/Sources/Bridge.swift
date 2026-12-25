@@ -100,7 +100,10 @@ final class Bridge: NSObject {
             // AetherEngine. No passthrough: iOS sends Dolby over AirPlay or HDMI itself. No buffer
             // size: the player sizes its buffer itself.
             player: {
-              features: ['audio', 'chapters', 'headers', 'upscaling', 'stats', 'pictureInPicture', 'miniPlayer'],
+              // anyFormat: AetherEngine opens any container and codec, so a Jellyfin server sends the file itself
+              // (device-profile.ts) rather than converting what Safari's video couldn't play (MKV, DTS, TrueHD),
+              // as the desktop, Android and Apple TV apps say.
+              features: ['audio', 'chapters', 'headers', 'upscaling', 'stats', 'pictureInPicture', 'miniPlayer', 'anyFormat'],
               options: [
                 'hardware-decoding',
                 'dolby-vision',
