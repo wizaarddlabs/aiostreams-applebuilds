@@ -932,7 +932,7 @@ index 927c4d00c..af2aca442 100644
 +  );
 +}
 diff --git a/packages/web/src/bridge/index.ts b/packages/web/src/bridge/index.ts
-index 64e3473df..7a545a975 100644
+index 64e3473df..0b8399ecf 100644
 --- a/packages/web/src/bridge/index.ts
 +++ b/packages/web/src/bridge/index.ts
 @@ -12,7 +12,7 @@ export interface AppPlayer {
@@ -944,15 +944,10 @@ index 64e3473df..7a545a975 100644
    platform: string;
    systemVersion?: string;
    tv?: boolean;
-@@ -31,6 +31,13 @@ export interface AppFacts {
+@@ -31,6 +31,8 @@ export interface AppFacts {
    usenet?: boolean;
    /** The app's player opens video files on the device by their path. */
    files?: boolean;
-+  /**
-+   * The iOS app draws the bottom bar as the system's Liquid glass where it's chosen, from what the
-+   * page reports as `nav-bar`; the page's own bar stays, unseen, to be tapped.
-+   */
-+  nativeBar?: boolean;
 +  /** The iOS app is built with TrueHD Atmos and DTS:X height channels, which links LibTrueHD. */
 +  heightChannels?: boolean;
    /** The app sends a controller's buttons as `gamepad` messages. */
@@ -1059,214 +1054,6 @@ index c6201e2df..229c7a74a 100644
              <Switch
                side="right"
                label={t`Also send to the developer`}
-diff --git a/packages/web/src/components/shell/nav/mobile-nav.tsx b/packages/web/src/components/shell/nav/mobile-nav.tsx
-index e911489f8..98ac60cfd 100644
---- a/packages/web/src/components/shell/nav/mobile-nav.tsx
-+++ b/packages/web/src/components/shell/nav/mobile-nav.tsx
-@@ -6,6 +6,7 @@ import { GlassSurface } from '@/components/shell/glass-surface';
- import { useScrollAway } from '@/components/shell/page-scroll';
- import { NavTab, onBar } from './common';
- import { AccountMenu, YouIcon } from './account';
-+import { useNativeBar } from './native-bar';
- 
- export function MobileNav({
-   items,
-@@ -31,12 +32,14 @@ export function MobileNav({
-   );
-   const nav = React.useRef<HTMLElement>(null);
-   const [away, show] = useScrollAway(nav, true);
-+  const native = useNativeBar(nav, named);
-   return (
-     <nav
-       ref={nav}
-       data-ui="mobile-nav"
-       data-names={named ? 'shown' : 'hidden'}
-       data-away={away || undefined}
-+      data-native={native || undefined}
-       onFocus={show}
-       className={cn(
-         'pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(0.25rem+env(safe-area-inset-bottom))] transition-transform duration-200 ease-out will-change-transform data-[away]:translate-y-full',
-diff --git a/packages/web/src/components/shell/nav/native-bar.ts b/packages/web/src/components/shell/nav/native-bar.ts
-new file mode 100644
-index 000000000..4e3e07618
---- /dev/null
-+++ b/packages/web/src/components/shell/nav/native-bar.ts
-@@ -0,0 +1,175 @@
-+import React from 'react';
-+import { appBridge } from '@/lib/hosts/shell/bridge';
-+import { settings, useSetting } from '@/lib/settings';
-+
-+interface Rect {
-+  x: number;
-+  y: number;
-+  width: number;
-+  height: number;
-+}
-+
-+const rectOf = (r: DOMRect): Rect => ({
-+  x: Math.round(r.left * 10) / 10,
-+  y: Math.round(r.top * 10) / 10,
-+  width: Math.round(r.width * 10) / 10,
-+  height: Math.round(r.height * 10) / 10,
-+});
-+
-+const pictures = new Map<string, string | null>();
-+
-+/** A web address the app can load itself, for a picture the page can't copy. */
-+const remote = (src: string): string | null =>
-+  /^https?:/i.test(src) ? src : null;
-+
-+/**
-+ * The avatar as a small image the app can draw, since it may come from the
-+ * page's own cache under an address only the page can read. A picture from
-+ * another site, as the server's with saved artwork off, can't be copied from
-+ * the page: its address goes instead, and the app loads it.
-+ */
-+function picture(tab: HTMLElement): string | null {
-+  const img = tab.querySelector('img');
-+  const src = img?.currentSrc || img?.src;
-+  if (!img || !src || !img.complete || !img.naturalWidth) return null;
-+  if (pictures.has(src)) return pictures.get(src) ?? remote(src);
-+  let made: string | null = null;
-+  try {
-+    const size = 96;
-+    const canvas = document.createElement('canvas');
-+    canvas.width = canvas.height = size;
-+    const ctx = canvas.getContext('2d');
-+    if (ctx) {
-+      const scale = size / Math.min(img.naturalWidth, img.naturalHeight);
-+      const w = img.naturalWidth * scale;
-+      const h = img.naturalHeight * scale;
-+      ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
-+      made = canvas.toDataURL('image/png');
-+    }
-+  } catch {
-+    // A picture from another site without leave to read it: the initial instead.
-+  }
-+  pictures.set(src, made);
-+  return made ?? remote(src);
-+}
-+
-+/** Whether the bar, or anything around it, is in the middle of an animation. */
-+function moving(el: HTMLElement): boolean {
-+  for (let at: Element | null = el; at; at = at.parentElement) {
-+    if (at.getAnimations().some((a) => a.playState === 'running')) return true;
-+  }
-+  return false;
-+}
-+
-+/**
-+ * Whether the bar is drawn by the app (the iOS app, on a system with Liquid
-+ * glass, with Liquid glass chosen), telling it while so where the bar and each
-+ * of its tabs sit, what they say and which is current. The page's own bar stays
-+ * where it is, unseen, so taps, menus and screen readers still reach it.
-+ */
-+export function useNativeBar(
-+  nav: React.RefObject<HTMLElement | null>,
-+  named: boolean
-+): boolean {
-+  const [look] = useSetting(settings.theme.glassSurface);
-+  const on = look === 'liquid' && appBridge()?.nativeBar === true;
-+  React.useEffect(() => {
-+    const bridge = appBridge();
-+    const el = nav.current;
-+    if (!on || !bridge || !el) return;
-+    let sent = '';
-+    // Where the bar rests, kept while it's slid away below the screen.
-+    let rest: Rect | null = null;
-+    let frame = 0;
-+    let settle = 0;
-+    // What was last sent while the bar rested, sent again as it slides.
-+    let last: Record<string, unknown> | null = null;
-+    const send = (message: Record<string, unknown>) => {
-+      const text = JSON.stringify(message);
-+      if (text === sent) return;
-+      sent = text;
-+      bridge.send({ type: 'nav-bar', ...message });
-+    };
-+    const report = () => {
-+      frame = 0;
-+      const surface = el.querySelector<HTMLElement>('.glass-surface');
-+      const away = el.dataset.away !== undefined;
-+      // Sliding away or back, or moving with the page around it: where it rests
-+      // is read once it stops, and the app slides its own meanwhile.
-+      if (last && moving(el)) {
-+        window.clearTimeout(settle);
-+        settle = window.setTimeout(soon, 120);
-+        return send({ ...last, away, covered: false });
-+      }
-+      const box = surface?.getBoundingClientRect();
-+      if (!surface || !box || box.width === 0 || box.height === 0) {
-+        return send({ shown: false });
-+      }
-+      if (!away) rest = rectOf(box);
-+      if (!rest) return send({ shown: false });
-+      const tabs = [
-+        ...surface.querySelectorAll<HTMLElement>('button[data-name]'),
-+      ].filter((tab) => tab.getClientRects().length > 0);
-+      let covered = false;
-+      const items = tabs.map((tab) => {
-+        const r = tab.getBoundingClientRect();
-+        if (!away) {
-+          // Anything drawn over the bar, such as a sheet, hides the app's too.
-+          const hit = document.elementFromPoint(
-+            r.left + r.width / 2,
-+            r.top + r.height / 2
-+          );
-+          if (!hit || !el.contains(hit)) covered = true;
-+        }
-+        const label = tab.querySelector(':scope > span:last-child');
-+        return {
-+          id: tab.dataset.name ?? '',
-+          name: (label ?? tab).textContent?.trim() ?? '',
-+          current: tab.getAttribute('aria-current') === 'page',
-+          picture: tab.dataset.name === 'account' ? picture(tab) : null,
-+          initial:
-+            tab.querySelector('[data-ui="avatar"]')?.textContent?.trim() ||
-+            null,
-+          x: Math.round((r.left - box.left) * 10) / 10,
-+          y: Math.round((r.top - box.top) * 10) / 10,
-+          width: Math.round(r.width * 10) / 10,
-+          height: Math.round(r.height * 10) / 10,
-+        };
-+      });
-+      last = { shown: true, named, rect: rest, items };
-+      send({ ...last, away, covered });
-+    };
-+    const soon = () => {
-+      if (!frame) frame = requestAnimationFrame(report);
-+    };
-+    report();
-+    const resized = new ResizeObserver(soon);
-+    resized.observe(el);
-+    const changed = new MutationObserver(soon);
-+    changed.observe(el, {
-+      subtree: true,
-+      childList: true,
-+      attributes: true,
-+      characterData: true,
-+    });
-+    // Sheets and menus open in portals at the end of the page.
-+    const portals = new MutationObserver(soon);
-+    portals.observe(document.body, { childList: true });
-+    window.addEventListener('resize', soon);
-+    el.addEventListener('transitionend', soon);
-+    // What covers the bar can change without a mutation the observers see.
-+    const timer = window.setInterval(soon, 500);
-+    return () => {
-+      cancelAnimationFrame(frame);
-+      window.clearTimeout(settle);
-+      resized.disconnect();
-+      changed.disconnect();
-+      portals.disconnect();
-+      window.removeEventListener('resize', soon);
-+      el.removeEventListener('transitionend', soon);
-+      window.clearInterval(timer);
-+      bridge.send({ type: 'nav-bar', shown: false });
-+    };
-+  }, [on, named, nav]);
-+  return on;
-+}
 diff --git a/packages/web/src/components/shell/page-stack.tsx b/packages/web/src/components/shell/page-stack.tsx
 index 81195d7c0..77af02ac8 100644
 --- a/packages/web/src/components/shell/page-stack.tsx
@@ -5561,23 +5348,13 @@ index 3348bf954..5b59903dd 100644
 +msgid "Upscales live channels below 1080p, from iOS 26: SD channels with the device's super resolution, 720p with Lanczos. An upscaled channel plays Dolby Digital Plus Atmos without its heights, and its first seconds can play before the upscaling starts. HDR channels stay as they are. Takes effect from the next channel you tune to. Catch-up programmes follow it too."
 +msgstr "从 iOS 26 起，提升 1080p 以下直播频道的画质：SD 频道使用设备的超分辨率，720p 使用 Lanczos。提升画质的频道播放 Dolby Digital Plus Atmos 时不含高度声道，开头几秒可能在提升开始前播放。HDR 频道保持原样。从你切换到的下一个频道开始生效。回看节目也遵循此设置。"
 diff --git a/packages/web/src/styles.css b/packages/web/src/styles.css
-index 00fbc2e4f..a1ed367a6 100644
+index 00fbc2e4f..405b20dc2 100644
 --- a/packages/web/src/styles.css
 +++ b/packages/web/src/styles.css
-@@ -507,6 +507,70 @@ html[data-art-wash][data-art-glass='liquid']:not(.playing)
+@@ -507,6 +507,60 @@ html[data-art-wash][data-art-glass='liquid']:not(.playing)
      inset -12px -12px 24px -16px rgb(0 0 0 / 0.32),
      0 12px 32px -12px rgb(0 0 0 / 0.6);
  }
-+/* The iOS app draws this bar as the system's glass; the page's stays, unseen, to be tapped. */
-+[data-ui='mobile-nav'][data-native] .glass-surface {
-+  background: none !important;
-+  border-color: transparent !important;
-+  box-shadow: none !important;
-+  backdrop-filter: none !important;
-+}
-+[data-ui='mobile-nav'][data-native] .glass-surface * {
-+  opacity: 0 !important;
-+}
 +/*
 + * The iOS app draws the page under the status bar and the home indicator
 + * (viewport-fit=cover), so a dialog's scrolling box keeps clear of them: with no

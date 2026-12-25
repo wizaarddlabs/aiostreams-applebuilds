@@ -29,8 +29,6 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
     private var pageFailures = 0
     /// Presses the page took, whose ends go to it too.
     private var heldPresses: Set<UIPress> = []
-    /// The bottom bar as the system's Liquid glass, over the page's own unseen one.
-    private var nativeBar: NativeBar!
     private var player: PlayerChannel!
     private var pictureInPicture: PictureInPicture!
     /// The web app's logo, covering the page until its own splash has drawn.
@@ -90,11 +88,6 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
                 view.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             ])
         }
-        let bar = NativeBar(webView: page)
-        bar.frame = root.bounds
-        bar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        root.addSubview(bar)
-        nativeBar = bar
         let cover = LaunchLogo(frame: root.bounds)
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         root.addSubview(cover)
@@ -386,8 +379,6 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
             // The page's Picture in Picture button; `value: false` asks to leave it.
             if JSON.flag(message["value"]) == false { pictureInPicture.stopForRestore() }
             else { pictureInPicture.toggle() }
-        case "nav-bar":
-            nativeBar.update(message)
         case "fullscreen":
             setFullscreen(JSON.flag(message["value"]) ?? !fullscreen)
         case "rotation":
@@ -480,7 +471,6 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
 
     private func setFullscreen(_ on: Bool) {
         fullscreen = on
-        nativeBar.suspended = on
         // Landscape for the player only with the whole screen; beside another app, the window stays as it is.
         let turns = on && ownsScreen
         // Only an iPhone keeps to it: iPadOS turns an app that runs beside others whichever way it's held.
@@ -600,7 +590,6 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
     /// Starts the page afresh, as a web view's load did.
     private func startPage(seed: String? = nil) {
         voice.cancel()
-        nativeBar.reset()
         bridge.pageLoading()
         linksReady = false
         stuckSince = nil
@@ -648,7 +637,6 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
     /// it next says hello.
     func rendererDidFail(_ reason: String) {
         AppLog.warn("app", "the page stopped: \(reason)")
-        nativeBar.reset()
         pageFailures += 1
         guard pageFailures <= 2, PageStart.folder != nil else {
             stopPage()
