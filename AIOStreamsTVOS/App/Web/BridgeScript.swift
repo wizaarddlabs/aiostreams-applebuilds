@@ -929,8 +929,12 @@ enum BridgeScript {
     }
   };
   const soonDismantle = () => {
-    clearTimeout(dismantleTimer);
-    dismantleTimer = setTimeout(dismantle, 500);
+    // Continuing DOM updates must not postpone cleanup of detached pages.
+    if (dismantleTimer) return;
+    dismantleTimer = setTimeout(() => {
+      dismantleTimer = 0;
+      dismantle();
+    }, 500);
   };
   try {
     const parked = new WeakMap();
