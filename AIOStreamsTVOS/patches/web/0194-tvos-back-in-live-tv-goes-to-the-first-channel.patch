@@ -1,0 +1,60 @@
+diff --git a/packages/web/src/app/live-tv/page.tsx b/packages/web/src/app/live-tv/page.tsx
+index be13247..fac4ceb 100644
+--- a/packages/web/src/app/live-tv/page.tsx
++++ b/packages/web/src/app/live-tv/page.tsx
+@@ -41,7 +41,14 @@ import {
+   usePlayback,
+ } from '@/lib/playback/session';
+ import { navigate, to } from '@/lib/paths';
+-import { focusOn, isTextField, move, useAction } from '@/lib/input';
++import {
++  focusOn,
++  isTextField,
++  move,
++  openedByLink,
++  useAction,
++} from '@/lib/input';
++import { appleTv } from '@/lib/hosts/shell/bridge';
+ import { NumberEntry, useNumberEntry } from '@/features/live-tv/channel-number';
+ import type { BaseItemDto } from '@/lib/jellyfin/types';
+ import {
+@@ -168,7 +175,10 @@ export function LiveTvPage({
+   // The page puts the keys somewhere on opening, on a typed number and on
+   // another day; a view opens where the page last followed them to.
+   const [jumps, setJumps] = React.useState(0);
++  // Where the keys are at once, for Back, which can come before the page follows (AIOStreamsTVOS).
++  const keysAt = React.useRef({ row: 0, time: at });
+   const place = (row: number, time = at) => {
++    keysAt.current = { row, time };
+     clearTimeout(following.current);
+     setActive(row);
+     setAt(time);
+@@ -177,6 +187,7 @@ export function LiveTvPage({
+   // eslint-disable-next-line react-hooks/exhaustive-deps -- only a jump or another view moves the keys
+   const focusFrom = React.useMemo(() => ({ row: active, at }), [jumps, guide]);
+   const follow = (row: number, time = at) => {
++    keysAt.current = { row, time };
+     rememberChannel(channels[row]?.Id);
+     clearTimeout(following.current);
+     following.current = setTimeout(() => {
+@@ -298,6 +309,20 @@ export function LiveTvPage({
+     if (target) focusOn(target);
+     else move('up');
+   };
++  // Back from further down the channels goes to the first one, at the time shown, and from there on to
++  // the header, as from anywhere in them before. A page a link opened is left at once (AIOStreamsTVOS).
++  useAction(
++    'back',
++    () => {
++      const grid = channelsBox();
++      const { row, time } = keysAt.current;
++      if (!row || !grid || grid !== document.activeElement || openedByLink())
++        return false;
++      rememberChannel(channels[0]?.Id);
++      place(0, time);
++    },
++    appleTv()
++  );
+   // A remote's digits go to the channel with that number, loading on to it.
+   // Numbers run through the whole lineup, so one outside the group opens All
+   // channels on it.

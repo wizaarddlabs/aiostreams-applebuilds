@@ -345,6 +345,9 @@ What changed from the WebKit builds, on this branch:
   page keeps the last 40 it made rather than all of them.
 - **The Live TV guide's rows jump** a row at a time, as in WebKit (`patches/web/0112`). A slide was tried again
   here, and its text shook on the TV beside a channel playing in the preview, just as it had there.
+- **Back in Live TV's guide and channels** goes to the first channel, then to the header, and from there to the
+  navigation (`patches/web/0194-tvos-back-in-live-tv-goes-to-the-first-channel.patch`); upstream's goes from any
+  channel to the header. The guide keeps the time it's at. A Live TV a link opened is left at once, as before.
 - **Up a long grid** stops at every card (`patches/web/0190-tvos-a-long-grid-stops-at-every-card.patch`). The web
   app marks a grid's cards off the screen for the arrows to skip, and once more titles had loaded, the older cards
   kept the mark for good: on the way back up focus slipped sideways, then jumped to the page's top.
