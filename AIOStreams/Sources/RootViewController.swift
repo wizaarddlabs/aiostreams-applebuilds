@@ -18,6 +18,7 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
     private let stats = StatsLabel()
     private let levels = Levels()
     private let bridge = Bridge()
+    private lazy var voice = VoiceSearch { [weak self] message in self?.bridge.send(message) }
     /// The iPad's back swipe, from the window's edge rather than the screen's.
     private var windowEdgeSwipe: UIPanGestureRecognizer?
     private static let edgeBand: CGFloat = 24
@@ -355,6 +356,7 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
     private func handle(_ type: String, _ message: [String: Any]) {
         if player.handle(type, message) { return }
         if DownloadQueue.shared.handle(type, message) { return }
+        if voice.handle(type) { return }
         switch type {
         case "haptic":
             if let kind = message["kind"] as? String { Haptics.shared.play(kind) }
@@ -419,7 +421,10 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
             share.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
             present(share, animated: true)
         case "crash-report":
-            bridge.send(["type": "crash-report"])
+            // The last run's crash, which the page offers to send.
+            bridge.send(Crashes.answer())
+        case "crash-seen":
+            if let at = JSON.number(message["at"]) { Crashes.seen(at: at) }
         case "subtitle-font":
             // Settings > Subtitles > Font file: kept and registered for the player's subtitles, or dropped.
             do {
@@ -449,7 +454,7 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
             levels.set(message["level"] as? String, JSON.number(message["value"]))
         case "exit", "open-logs", "player-key", "window-buttons", "discord-check", "external-choose",
              "external-open", "external-close", "watch-next", "keyboard-completions", "player-engine",
-             "player-retry", "crash-seen", "voice-search", "voice-cancel":
+             "player-retry":
             break
         default:
             AppLog.info("bridge", "unhandled \(type)")
@@ -528,6 +533,9 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
             player.diagnostics,
             "",
             AppLog.recent,
+            "",
+            "Renderer log:",
+            Crashes.rendererLog,
         ].joined(separator: "\n")
     }
 
@@ -591,6 +599,7 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
 
     /// Starts the page afresh, as a web view's load did.
     private func startPage(seed: String? = nil) {
+        voice.cancel()
         nativeBar.reset()
         bridge.pageLoading()
         linksReady = false

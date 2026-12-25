@@ -160,6 +160,8 @@ final class Bridge: NSObject {
             usenet: \(EngineHost.available ? "true" : "false"),
             // The bottom bar drawn as the system's Liquid glass, where that's the chosen glass (iOS 26).
             nativeBar: \(NativeBar.available ? "true" : "false"),
+            // Search's microphone, where the system has a speech recogniser for the device's language.
+            voice: \(VoiceSearch.available ? "true" : "false"),
             hours24: \(Self.uses24HourClock ? "true" : "false"),
             device: \(literal(AppInfo.deviceName)),
             deviceId: \(literal(AppInfo.deviceId)),

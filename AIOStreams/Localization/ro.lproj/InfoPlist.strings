@@ -1,2 +1,3 @@
 "NSLocalNetworkUsageDescription" = "AIOStreams se conectează la serverul tău și transmite în rețeaua ta locală.";
 "NSMicrophoneUsageDescription" = "Căutarea vocală din câmpul de căutare al paginii folosește microfonul.";
+"NSSpeechRecognitionUsageDescription" = "Căutarea vocală transformă ce spui în cuvintele de căutat.";

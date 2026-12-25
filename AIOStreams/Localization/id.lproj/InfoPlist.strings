@@ -1,2 +1,3 @@
 "NSLocalNetworkUsageDescription" = "AIOStreams terhubung ke servermu dan melakukan streaming di jaringan lokalmu.";
 "NSMicrophoneUsageDescription" = "Pencarian suara di kolom pencarian halaman menggunakan mikrofon.";
+"NSSpeechRecognitionUsageDescription" = "Pencarian suara mengubah ucapan Anda menjadi kata-kata yang dicari.";

@@ -87,6 +87,7 @@ targets:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: AIOStreams connects to your server and streams on your local network.
         NSMicrophoneUsageDescription: Voice search in the page's search field uses the microphone.
+        NSSpeechRecognitionUsageDescription: Voice search turns what you say into the words to search for.
         CFBundleURLTypes:
           - CFBundleURLName: io.github.aiostreams-ios.link
             CFBundleURLSchemes:

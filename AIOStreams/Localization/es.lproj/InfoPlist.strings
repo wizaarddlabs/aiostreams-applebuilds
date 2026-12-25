@@ -1,2 +1,3 @@
 "NSLocalNetworkUsageDescription" = "AIOStreams se conecta a tu servidor y reproduce en tu red local.";
 "NSMicrophoneUsageDescription" = "La búsqueda por voz en el campo de búsqueda usa el micrófono.";
+"NSSpeechRecognitionUsageDescription" = "La búsqueda por voz convierte lo que dices en las palabras que se buscan.";

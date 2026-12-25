@@ -71,7 +71,33 @@ enum AppLog {
         lock.lock()
         lines.append(line)
         if lines.count > limit { lines.removeFirst(lines.count - limit) }
+        file?.write(Data((line + "\n").utf8))
         lock.unlock()
+    }
+
+    /// Where the log is kept on disk, with the renderer's beside it: this run's `app.log`, and the last run's
+    /// `app.last.log`, which a crash report reads after the app ended.
+    static let folder: URL = {
+        let folder = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory).appendingPathComponent("logs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }()
+
+    /// This run's file, opened at the first line after the last run's was moved aside.
+    private static let file: FileHandle? = {
+        let files = FileManager.default
+        let now = folder.appendingPathComponent("app.log"), last = folder.appendingPathComponent("app.last.log")
+        try? files.removeItem(at: last)
+        try? files.moveItem(at: now, to: last)
+        files.createFile(atPath: now.path, contents: nil)
+        return try? FileHandle(forWritingTo: now)
+    }()
+
+    /// The last lines of a log file in `folder`, such as the last run's.
+    static func tail(_ name: String, lines count: Int) -> String {
+        guard let text = try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) else { return "" }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).suffix(count).joined(separator: "\n")
     }
 
     static var recent: String {

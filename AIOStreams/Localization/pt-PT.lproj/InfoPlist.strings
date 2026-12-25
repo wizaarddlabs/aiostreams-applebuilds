@@ -1,2 +1,3 @@
 "NSLocalNetworkUsageDescription" = "O AIOStreams liga-se ao seu servidor e transmite na sua rede local.";
 "NSMicrophoneUsageDescription" = "A pesquisa por voz no campo de pesquisa usa o microfone.";
+"NSSpeechRecognitionUsageDescription" = "A pesquisa por voz transforma o que dizes nas palavras a pesquisar.";
