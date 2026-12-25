@@ -118,6 +118,7 @@ final class MainViewController: UIViewController, PressWatcher {
             device: Identity.device,
             deviceId: Identity.deviceId,
             hours24: Identity.hours24,
+            subtitleFont: SubtitleFontFile.shared.family != nil,
             handover: StorageHandover.take(for: RendererBridge.origin)
         ), customCSS: !cssOff)
         focusPage()

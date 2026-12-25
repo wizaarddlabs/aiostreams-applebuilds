@@ -31,6 +31,7 @@ const script = template
   .replaceAll('__DEVICE_ID__', '"device"')
   .replaceAll('__DEVICE__', '"Apple TV"')
   .replaceAll('__HOURS24__', 'true')
+  .replaceAll('__SUBTITLE_FONT__', 'true')
   .replaceAll('__HANDOVER_REPLACES__', 'false')
   .replaceAll('__HANDOVER__', '{}');
 const left = script.match(/__[A-Z_]+__/);

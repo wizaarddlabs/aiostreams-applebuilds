@@ -3,9 +3,9 @@ import Foundation
 import UIKit
 
 /**
- * The page's font file for subtitles, as the iOS app keeps one from a file. The page sends it as
- * `subtitle-font`, base64, or without data to drop it (the renderer spike has no Font from a link, which
- * needed WebKit's scheme handler), and the app keeps it in its own storage, registered for this app alone, so the
+ * The page's font file for subtitles, on the Apple TV from a link (Settings > Subtitles > Font from a link,
+ * patches/web/0178), as the iOS app keeps one from a file. The page downloads it and sends it as `subtitle-font`,
+ * base64, or without data to drop it, and the app keeps it in its own storage, registered for this app alone, so the
  * overlay and libass's forced style draw in it by its family name. Kept across launches (`restore`).
  */
 @MainActor

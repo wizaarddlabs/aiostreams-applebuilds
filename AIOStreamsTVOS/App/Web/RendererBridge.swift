@@ -22,15 +22,17 @@ enum RendererBridge {
     /// The page's origin, which earlier versions kept their copy of its storage under (StorageHandover).
     static let origin = "https://aiostreams.localhost"
 
+    /// `subtitleFont` is whether the app still has the font it was given, which tvOS may have cleared (patches/web/0178).
     /// `handover` is an earlier version's copy of localStorage, where one is left to hand over.
     static func make(version: String, device: String, deviceId: String, hours24: Bool,
-                     handover: StorageHandover.Copy?) -> String {
+                     subtitleFont: Bool, handover: StorageHandover.Copy?) -> String {
         template
             .replacingOccurrences(of: "__PORT__", with: literal(port))
             .replacingOccurrences(of: "__VERSION__", with: literal(version))
             .replacingOccurrences(of: "__DEVICE__", with: literal(device))
             .replacingOccurrences(of: "__DEVICE_ID__", with: literal(deviceId))
             .replacingOccurrences(of: "__HOURS24__", with: hours24 ? "true" : "false")
+            .replacingOccurrences(of: "__SUBTITLE_FONT__", with: subtitleFont ? "true" : "false")
             .replacingOccurrences(of: "__HANDOVER_REPLACES__", with: handover?.replaces == true ? "true" : "false")
             // Last, as the copy can hold any of the names above.
             .replacingOccurrences(of: "__HANDOVER__", with: handover?.json ?? "null")
@@ -178,6 +180,8 @@ enum RendererBridge {
     pip: true,
     miniPlayer: true,
     appleTv: true,
+    // The subtitle font it was given is still there: tvOS may clear Caches, and the page then gives it again.
+    subtitleFont: __SUBTITLE_FONT__,
     // Shown by AIOStreams' renderer: the page opens the renderer's keyboard on OK.
     renderer: { active: true, choice: false },
     player: {

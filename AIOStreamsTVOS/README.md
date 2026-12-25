@@ -390,7 +390,14 @@ What changed from the WebKit builds, on this branch:
   app's Reload without custom CSS, the app menu has "Turn off custom CSS", from the next launch until it's turned
   back on there. A launch that ends before its page has run 20 s turns it off for the next, which says so; leaving
   the app in that time doesn't count.
-- **Not there yet:** Font from a link (it needed WebKit's scheme handler).
+- **Font from a link** (Settings > Subtitles, `patches/web/0178-tvos-subtitle-font-from-a-link.patch`) stands in for the
+  page's Font file, which needs a file picker tvOS doesn't have. The page downloads the link itself, as the renderer
+  holds its requests to no CORS, where the WebKit app's scheme handler did: http or https, a `.ttf` or `.otf` by its
+  first bytes, of at most 20 MB. It's kept as a picked file is, in the Font list and its preview, and sent to the app
+  as `subtitle-font`, which registers it for the text subtitles and libass's forced style (`App/Player/SubtitleFontFile.swift`).
+  Both copies are in Caches, the page's too (the renderer's `saved.db`), as tvOS gives an app nowhere else for files, and
+  tvOS may empty it. The page's settings are in the app's defaults instead, so the link is kept there: a launch that
+  finds the app without its font (`subtitleFont` in the bridge) gives it the page's copy, or downloads it again.
 - **The Search page's keyboard is in the page** (`App/Input/SearchScreen.swift`, first made for the WebKit app's
   `feat/native-keyboard`): tvOS's search keyboard, embedded over the page for as long as Search shows, with either of
   tvOS's keyboards (Settings → General → Keyboard) and either navigation. The page hides its own title and field and
