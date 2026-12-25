@@ -10,7 +10,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="${RENDERER_REPO:-AIOStreams/renderer}"
-version="${RENDERER_VERSION:-v0.9.0}"
+version="${RENDERER_VERSION:-v0.9.1}"
 base="https://github.com/$repo/releases/download/$version"
 out="$here/build"
 work="$(mktemp -d)"
