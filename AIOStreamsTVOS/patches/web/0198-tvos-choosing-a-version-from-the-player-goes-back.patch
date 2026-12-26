@@ -1,0 +1,50 @@
+diff --git a/packages/web/src/components/shell/page-stack.tsx b/packages/web/src/components/shell/page-stack.tsx
+index 81195d7..1c296e4 100644
+--- a/packages/web/src/components/shell/page-stack.tsx
++++ b/packages/web/src/components/shell/page-stack.tsx
+@@ -42,6 +42,10 @@ let made = 0;
+ /** Each history entry's scroll and wash art as it was left, noted before the next page renders. */
+ const leftAt = new Map<string, { y: number; art?: string }>();
+ 
++/** The path of the page Back returns to, if one is kept (AIOStreamsTVOS). */
++let below: string | undefined;
++export const pageBelow = () => below;
++
+ const keyOf = (location: ParsedLocation) =>
+   location.state.__TSR_key ?? location.href;
+ 
+@@ -164,6 +168,9 @@ export function PageStack({
+   );
+   const open = stack.at(-1);
+   const back = stack.find((e) => e.index === (open?.index ?? 0) - 1);
++  React.useLayoutEffect(() => {
++    below = back?.pathname;
++  });
+   return stack.map((entry) => (
+     <StackPage
+       key={entry.id}
+diff --git a/packages/web/src/features/versions/version-picker.tsx b/packages/web/src/features/versions/version-picker.tsx
+index b5d5a0b..0aecad8 100644
+--- a/packages/web/src/features/versions/version-picker.tsx
++++ b/packages/web/src/features/versions/version-picker.tsx
+@@ -28,6 +28,7 @@ import { usePlay } from '@/features/player/use-play';
+ import { currentHost } from '@/lib/hosts';
+ import { airsLater, itemSubtitle, itemTitle, ticksToMs } from '@/lib/format';
+ import { itemPath, navigate, to } from '@/lib/paths';
++import { pageBelow } from '@/components/shell/page-stack';
+ import { settings, useSetting } from '@/lib/settings';
+ import type { BaseItemDto } from '@/lib/jellyfin/types';
+ import { type Request, Versions, focusSelf } from './version-list';
+@@ -108,7 +109,11 @@ export function PickOnArrival({
+       startMs: ticksToMs(item.data.UserData?.PlaybackPositionTicks),
+       playlist,
+     });
+-    navigate(itemPath(item.data), { replace: true });
++    const path = itemPath(item.data);
++    // From the player, over the same page: back to it, not a second copy of it, which took two
++    // presses of Back to leave (AIOStreamsTVOS).
++    if (pageBelow() === path.split('?')[0]) window.history.back();
++    else navigate(path, { replace: true });
+   }, [item.data, picker, playlist]);
+   return null;
+ }

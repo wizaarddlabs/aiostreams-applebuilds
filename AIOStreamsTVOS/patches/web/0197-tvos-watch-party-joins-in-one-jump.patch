@@ -1,0 +1,48 @@
+diff --git a/packages/web/src/lib/party/playback.ts b/packages/web/src/lib/party/playback.ts
+index a44eb51..0d940d7 100644
+--- a/packages/web/src/lib/party/playback.ts
++++ b/packages/web/src/lib/party/playback.ts
+@@ -1,6 +1,7 @@
+ import React from 'react';
+ import type { GroupCommand } from '@aiostreams/core';
+ import type { PlayerController, PlayerState } from '@/lib/playback/controller';
++import { appleTv } from '@/lib/hosts/shell/bridge';
+ import { settings } from '@/lib/settings';
+ import { useLatest } from '@/hooks/use-latest';
+ import { party, positionAt, useParty, type Timeline } from './party';
+@@ -16,6 +17,8 @@ import { party, positionAt, useParty, type Timeline } from './party';
+ /** After a seek, the position settles before drift is measured again. */
+ const SETTLE_MS = 1_500;
+ const SEEK_COOLDOWN_MS = 2_000;
++/** The longest jump the lead is learned from on an Apple TV (AIOStreamsTVOS). */
++const SLOW_SEEK_MS = 8_000;
+ /** A shorter stall costs only this member, who catches up after it. */
+ const BUFFER_AFTER_MS = 3_000;
+ const TICK_MS = 250;
+@@ -51,6 +54,7 @@ class Follower {
+   private lastSeekAt = -Infinity;
+   private seekStartedAt: number | null = null;
+   private seekLead = DEFAULT_LEAD_MS;
++  private leadLearned = false;
+   private scheduled: ReturnType<typeof setTimeout>[] = [];
+   private bufferTimer: ReturnType<typeof setTimeout> | undefined;
+   private reported: 'none' | 'buffer' | 'ready' = 'none';
+@@ -221,7 +225,17 @@ class Follower {
+       this.restart(this.player().playhead.positionMs, now);
+     if (this.seekStartedAt !== null && previous?.waiting && !state.waiting) {
+       const took = now - this.seekStartedAt;
+-      if (took < 3_000)
++      if (appleTv()) {
++        // The Apple TV app's player opens a jump into what isn't loaded yet in a few seconds. Learned
++        // only under 3 s, and then a share at a time, joining took several jumps, each landing seconds
++        // behind: slower ones are learned there, and the first one whole (AIOStreamsTVOS).
++        if (took < SLOW_SEEK_MS) {
++          this.seekLead = this.leadLearned
++            ? Math.round(this.seekLead * 0.7 + took * 0.3)
++            : Math.round(took);
++          this.leadLearned = true;
++        }
++      } else if (took < 3_000)
+         this.seekLead = Math.round(this.seekLead * 0.7 + took * 0.3);
+       this.seekStartedAt = null;
+     }

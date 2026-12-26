@@ -34,6 +34,8 @@ final class Thumbnails {
     private let catchUpGeneration: () -> Int
     /// The catch-up's current session has loaded and hasn't failed (`AetherPlayer.catchUpThumbnailsReady`).
     private let catchUpReady: () -> Bool
+    /// The archive an address names (`AetherPlayer.archive(for:)`).
+    private let archiveFor: (String) -> Timeshift?
 
     private var url: String?
     private var file = 0
@@ -68,11 +70,13 @@ final class Thumbnails {
 
     init(engine: AetherEngine, catchUpOffset: @escaping () -> Double,
          catchUpGeneration: @escaping () -> Int, catchUpReady: @escaping () -> Bool,
+         archive: @escaping (String) -> Timeshift?,
          send: @escaping (Message) -> Void) {
         self.engine = engine
         self.catchUpOffset = catchUpOffset
         self.catchUpGeneration = catchUpGeneration
         self.catchUpReady = catchUpReady
+        self.archiveFor = archive
         self.send = send
     }
 
@@ -84,7 +88,7 @@ final class Thumbnails {
             self.url = url
             file += 1
             buffered = !engine.isLive && EngineStreams.shared.serves(url)
-            archive = engine.isLive || buffered ? nil : Timeshift(url)
+            archive = engine.isLive || buffered ? nil : archiveFor(url)
         }
         // A live channel's pictures come from what the engine keeps of its rewind window
         // (`liveScrubThumbnail`), and an archive's from what the player holds or kept from earlier asks

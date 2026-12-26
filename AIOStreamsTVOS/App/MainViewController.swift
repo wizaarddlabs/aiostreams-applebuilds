@@ -715,8 +715,10 @@ final class MainViewController: UIViewController, PressWatcher {
         case "youtube-resolve":
             // A trailer: its stream, for the player. Without one the page opens the link, which the YouTube app takes.
             let request = message.text("request") ?? ""
-            YouTube.resolve(message.text("id") ?? "") { [weak self] url in
-                self?.sendToPage(["type": "youtube-resolved", "request": request, "url": nullable(url)])
+            YouTube.resolve(message.text("id") ?? "") { [weak self] stream in
+                var answer: Message = ["type": "youtube-resolved", "request": request, "url": nullable(stream?.url)]
+                if let language = stream?.originalLanguage { answer["originalLanguage"] = language }
+                self?.sendToPage(answer)
             }
         case "voice-search":
             // Dictation is on the renderer keyboard's microphone; the page doesn't offer its own here.

@@ -8,6 +8,13 @@ import Foundation
  * resolves them itself rather than the page.
  */
 enum YouTube {
+    /// A trailer's stream, and the language its default audio track is in, where YouTube says so (`en-US.4` gives
+    /// `en-US`), which a manifest with dubs doesn't mark.
+    struct Stream {
+        let url: String
+        let originalLanguage: String?
+    }
+
     private struct Client {
         let name: String
         let id: String
@@ -58,8 +65,8 @@ enum YouTube {
         return URLSession(configuration: config)
     }()
 
-    /// The stream's address, or nil where no client gets one; answers on the main thread.
-    static func resolve(_ videoId: String, done: @escaping (String?) -> Void) {
+    /// The stream, or nil where no client gets one; answers on the main thread.
+    static func resolve(_ videoId: String, done: @escaping (Stream?) -> Void) {
         let valid = videoId.count == 11 && videoId.unicodeScalars.allSatisfy {
             CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "_" || $0 == "-"
         }
@@ -72,7 +79,7 @@ enum YouTube {
             // 20 s itself, two asks of 10, and the page had given up before the second was tried.
             let started = Date()
             let deadline = started.addingTimeInterval(budget)
-            var url: String?
+            var stream: Stream?
             // Into the report's trailer log, as these lookups are for trailers.
             func took() -> String { String(format: "%.1f s", Date().timeIntervalSince(started)) }
             for client in clients {
@@ -81,18 +88,18 @@ enum YouTube {
                     break
                 }
                 do {
-                    url = try await ask(client, videoId, until: deadline)
-                    if url == nil { EngineLogBook.note("[youtube] \(videoId) \(client.name): no stream, at \(took())") }
+                    stream = try await ask(client, videoId, until: deadline)
+                    if stream == nil { EngineLogBook.note("[youtube] \(videoId) \(client.name): no stream, at \(took())") }
                 } catch {
                     EngineLogBook.note("[youtube] \(videoId) \(client.name): \(error.localizedDescription), at \(took())")
                 }
-                if url != nil {
+                if stream != nil {
                     EngineLogBook.note("[youtube] \(videoId) \(client.name): found a stream in \(took())")
                     break
                 }
             }
-            if url == nil { EngineLogBook.note("[youtube] \(videoId): no client found a stream, after \(took())") }
-            let found = url
+            if stream == nil { EngineLogBook.note("[youtube] \(videoId): no client found a stream, after \(took())") }
+            let found = stream
             await MainActor.run { done(found) }
         }
     }
@@ -102,7 +109,7 @@ enum YouTube {
     /// One ask, at most: so a slow first client leaves the second its turn.
     private static let askLongest: TimeInterval = 6
 
-    private static func ask(_ client: Client, _ videoId: String, until deadline: Date) async throws -> String? {
+    private static func ask(_ client: Client, _ videoId: String, until deadline: Date) async throws -> Stream? {
         var visitor: String?
         for _ in 0..<2 {
             let left = deadline.timeIntervalSinceNow
@@ -111,15 +118,23 @@ enum YouTube {
             let status = (answer["playabilityStatus"] as? [String: Any])?["status"] as? String
             if status == "OK" {
                 let streaming = answer["streamingData"] as? [String: Any]
-                if client.hls { return streaming?["hlsManifestUrl"] as? String }
                 let formats = streaming?["formats"] as? [[String: Any]] ?? []
-                return formats.lazy.compactMap { $0["url"] as? String }.first
+                let url = client.hls ? streaming?["hlsManifestUrl"] as? String
+                    : formats.lazy.compactMap { $0["url"] as? String }.first
+                return url.map { Stream(url: $0, originalLanguage: originalLanguage(streaming)) }
             }
             // Without a visitor id YouTube refuses, but hands one out for the next ask.
             guard let id = (answer["responseContext"] as? [String: Any])?["visitorData"] as? String else { return nil }
             visitor = id
         }
         return nil
+    }
+
+    private static func originalLanguage(_ streaming: [String: Any]?) -> String? {
+        let formats = streaming?["adaptiveFormats"] as? [[String: Any]] ?? []
+        let track = formats.lazy.compactMap { $0["audioTrack"] as? [String: Any] }
+            .first { $0["audioIsDefault"] as? Bool == true }
+        return (track?["id"] as? String)?.split(separator: ".").first.map(String.init)
     }
 
     private static func player(_ client: Client, _ videoId: String, _ visitor: String?,

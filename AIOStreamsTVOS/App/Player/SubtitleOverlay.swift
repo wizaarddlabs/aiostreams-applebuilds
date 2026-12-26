@@ -387,11 +387,17 @@ final class SubtitleOverlay: UIView {
                 // An ASS track drawn in the page's style: its event lines, as plain text.
                 let text = rawASS ? Self.plainText(fromASSEvents: raw) : raw
                 guard !text.isEmpty else { continue }
-                placeText(attributed([SubtitleRun(text: text)]), cue.placement, in: rect, stacks: &stacks)
+                placeText(attributed([SubtitleRun(text: text)]), Self.placement(of: cue, text), in: rect, stacks: &stacks)
             case .richText(let runs):
-                placeText(attributed(runs.map { SubtitleRun($0) }), cue.placement, in: rect, stacks: &stacks)
+                placeText(attributed(runs.map { SubtitleRun($0) }), Self.placement(of: cue, runs.map(\.text).joined()),
+                          in: rect, stacks: &stacks)
             }
         }
+    }
+
+    /// Where the cue asks to sit: its own placement, else an ASS tag's left in its text (`SubtitleTags`).
+    private static func placement(of cue: SubtitleCue, _ text: String) -> SubtitleTextPlacement? {
+        cue.placement ?? SubtitleTags.alignmentOf(text).map { SubtitleTextPlacement(alignment: $0, position: nil) }
     }
 
     // MARK: libass
@@ -798,7 +804,13 @@ final class SubtitleOverlay: UIView {
             }
             // The cue's own colour, unless the page's style overrides the file's.
             var color = fill
-            if !forced, let own = run.color { color = dimmed(Self.uiColor(own)) }
+            // A styled file's dark text (a sign's black over a white border, whose colour the cue doesn't carry) gets
+            // a light outline where the page's would be dark too, so it reads on a dark scene.
+            var around = outlineColor
+            if !forced, let own = run.color {
+                color = dimmed(Self.uiColor(own))
+                if Self.luminance(Self.uiColor(own)) < 0.3, Self.luminance(outlineColor) < 0.3 { around = dimmed(.white) }
+            }
             var attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: color,
@@ -810,7 +822,7 @@ final class SubtitleOverlay: UIView {
                 // them around a circle and the label carries the colour's own alpha.
                 // The shadow goes here, so it's cast by the outlined shape.
                 var outlined = attributes
-                outlined[.foregroundColor] = outlineColor.withAlphaComponent(1)
+                outlined[.foregroundColor] = around.withAlphaComponent(1)
                 if let shadow { outlined[.shadow] = shadow }
                 back.append(NSAttributedString(string: run.text, attributes: outlined))
             } else if let shadow {
@@ -818,6 +830,9 @@ final class SubtitleOverlay: UIView {
             }
             text.append(NSAttributedString(string: run.text, attributes: attributes))
         }
+        // ASS tags left in the text are its instructions, not its words; both layers hold the same text.
+        SubtitleTags.strip(text)
+        SubtitleTags.strip(back)
         return CueText(
             front: text, back: outline > 0 ? back : nil,
             outlineRadius: outline, outlineAlpha: outlineColor.cgColor.alpha)
@@ -1008,6 +1023,13 @@ final class SubtitleOverlay: UIView {
             blue: CGFloat(value & 0xff) / 255,
             alpha: alpha
         )
+    }
+
+    /// 0 for black to 1 for white.
+    private static func luminance(_ color: UIColor) -> CGFloat {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return 1 }
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
     }
 
     private static func uiColor(_ color: SubtitleColor) -> UIColor {

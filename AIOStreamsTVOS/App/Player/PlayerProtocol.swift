@@ -49,7 +49,10 @@ struct LoadRequest {
      * finished file, not live, so where the player tells video and channels apart (upscaling,
      * `AetherPlayer.options`) it goes with the channels.
      */
-    var isCatchUp: Bool { pageCatchUp || Timeshift(url) != nil }
+    var isCatchUp: Bool { pageCatchUp || archive != nil }
+
+    /// The Xtream archive a catch-up's address names, with the page's length where the address has none to read.
+    var archive: Timeshift? { Timeshift(url, length: durationMs.map { $0 / 1000 }) }
 
     /// A trailer: the page says so, or it's from YouTube (`YouTube.resolve`), whose streams all come from
     /// googlevideo.com.

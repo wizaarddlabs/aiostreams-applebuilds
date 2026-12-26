@@ -34,6 +34,7 @@ final class PlayerChannel: PlayerListener {
             catchUpOffset: { [weak player] in player?.catchUpOffsetSeconds ?? 0 },
             catchUpGeneration: { [weak player] in player?.thumbnailGeneration ?? 0 },
             catchUpReady: { [weak player] in player?.catchUpThumbnailsReady ?? false },
+            archive: { [weak player] in player?.archive(for: $0) },
             send: send
         )
         player.listener = self
@@ -108,7 +109,8 @@ final class PlayerChannel: PlayerListener {
                 player.change(try PlayerProtocol.change(message))
             case "player-seek":
                 if let at = message.number("positionMs") {
-                    player.seek(at)
+                    // A skip says how far off a keyframe may be; the page's other seeks take the quick landing.
+                    player.seek(at, exact: message.number("snapMs").map { $0 < 10_000 } ?? false)
                     if resumeAsked { resume() }
                 }
             // Go live, inside a live channel's rewind window (patches/web/0127).

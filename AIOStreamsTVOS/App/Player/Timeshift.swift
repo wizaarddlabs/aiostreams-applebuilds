@@ -24,7 +24,8 @@ struct Timeshift: Equatable {
     private let shape: Shape
 
     private enum Shape: Equatable {
-        /// Up to and including `/timeshift/<user>/<password>/`, and `/<stream>.ts` with any query after it.
+        /// Up to and including `/timeshift/<user>/<password>/`, and everything after the start: `/<stream>.ts`, with
+        /// any more of the path and query a proxy or panel puts there.
         case path(prefix: String, suffix: String)
         /// The address with its query items as the panel encoded them; the items named `start` and
         /// `duration` here, which differ by panel, are replaced.
@@ -32,7 +33,7 @@ struct Timeshift: Equatable {
     }
 
     private static let pathPattern = try! NSRegularExpression(
-        pattern: #"^(.*/timeshift/[^/]+/[^/]+/)(\d+)/(\d{4}-\d{2}-\d{2}:\d{2}-\d{2})(/[^/]+)$"#
+        pattern: #"^(.*/timeshift/[^/]+/[^/]+/)(\d+)/(\d{4}-\d{2}-\d{2}:\d{2}-\d{2})(/.+)$"#
     )
 
     private static let format: DateFormatter = {
@@ -43,10 +44,13 @@ struct Timeshift: Equatable {
         return format
     }()
 
-    init?(_ address: String) {
-        if let path = Self.pathShape(address) {
+    /// - Parameter length: the programme's length in seconds as the page has it, for an address whose minutes
+    ///   can't be read.
+    init?(_ address: String, length: Double? = nil) {
+        let known = length.flatMap { $0.isFinite && $0 >= 60 && $0 < 1e6 ? Int(($0 / 60).rounded(.up)) : nil }
+        if let path = Self.pathShape(address, or: known) {
             self = path
-        } else if let query = Self.queryShape(address) {
+        } else if let query = Self.queryShape(address, or: known) {
             self = query
         } else {
             return nil
@@ -59,14 +63,14 @@ struct Timeshift: Equatable {
         self.shape = shape
     }
 
-    private static func pathShape(_ address: String) -> Timeshift? {
+    private static func pathShape(_ address: String, or known: Int?) -> Timeshift? {
         let whole = NSRange(address.startIndex..., in: address)
         guard let match = pathPattern.firstMatch(in: address, range: whole), match.numberOfRanges == 5,
               let prefix = Range(match.range(at: 1), in: address),
               let minutes = Range(match.range(at: 2), in: address),
               let start = Range(match.range(at: 3), in: address),
               let suffix = Range(match.range(at: 4), in: address),
-              let length = Int(address[minutes]), length > 0,
+              let length = Int(address[minutes]).flatMap({ $0 > 0 ? $0 : nil }) ?? known,
               let begins = format.date(from: String(address[start]))
         else { return nil }
         return Timeshift(minutes: length, start: begins,
@@ -78,14 +82,14 @@ struct Timeshift: Equatable {
     private static let durationNames = ["duration", "minutes"]
 
     /// A script with `timeshift` in its name (`timeshift.php`, `streaming/timeshift.php`, …), whatever else it is called.
-    private static func queryShape(_ address: String) -> Timeshift? {
+    private static func queryShape(_ address: String, or known: Int?) -> Timeshift? {
         guard let parts = URLComponents(string: address),
               parts.percentEncodedPath.lowercased().contains("timeshift"),
               let items = parts.percentEncodedQueryItems,
               let startName = startNames.first(where: { item(named: $0, in: items) != nil }),
               let durationName = durationNames.first(where: { item(named: $0, in: items) != nil }),
               let start = value(startName, in: items).flatMap(format.date(from:)),
-              let length = value(durationName, in: items).flatMap({ Int($0) }), length > 0
+              let length = value(durationName, in: items).flatMap({ Int($0) }).flatMap({ $0 > 0 ? $0 : nil }) ?? known
         else { return nil }
         return Timeshift(minutes: length, start: start,
                          shape: .query(parts, start: startName, duration: durationName))
