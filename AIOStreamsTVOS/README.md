@@ -519,7 +519,8 @@ plays and a subtitle is selected, a display link runs the time on from the last 
 video's speed, so libass is asked at the display's rate; each reading takes over, and the run-on
 goes no further than 0.3 s past it (`SubtitleOverlay.setPlaying`).
 
-The page's subtitle mode picks the file's own track as mpv's options would, with the page's reading
+The page's subtitle mode picks the file's own track by the page's rules (Default only a default or
+forced track, Always only the languages the user lists, if any), with the page's reading
 of what is forced (`subtitleType` in its `lib/subtitles/tracks.ts`): a track the file flags forced,
 or whose title says forced or signs and songs, which anime releases often leave unflagged, and never
 one titled commentary. That forced track is taken in the audio's language, else in a subtitle

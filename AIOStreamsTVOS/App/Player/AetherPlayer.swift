@@ -2070,11 +2070,12 @@ final class AetherPlayer {
     // MARK: Subtitle choice
 
     /**
-     * The page's subtitle mode, as mpv's options for it pick: `default` the
-     * first preferred language, else the file's default track, else forced
-     * ones; `always` falls back to any track; `smart` shows only forced ones
-     * when the audio is already in a preferred language; `forced` only a
-     * forced one; `none` none.
+     * The page's subtitle mode, by its own rules (`chooseTracks`), as tracks
+     * listed after the load are the app's to pick from alone: `default` only a
+     * default or forced track, one in a preferred language first; `always` the
+     * first preferred language, or any track where the user names none; `smart`
+     * only forced ones when the audio is already in a preferred language;
+     * `forced` only a forced one; `none` none.
      *
      * "Forced" is the page's reading of a track (`subtitleType` in its
      * `lib/subtitles/tracks.ts`): the file's flag, or a title that says forced
@@ -2102,7 +2103,7 @@ final class AetherPlayer {
             guard let code, let language = track.language else { return false }
             return Self.sameLanguage(language, code)
         }
-        func preferred() -> TrackInfo? {
+        func preferred(among tracks: [TrackInfo]) -> TrackInfo? {
             for code in wanted {
                 if let track = tracks.first(where: { speaks($0, code) && !Self.isForcedLike($0) }) ?? tracks.first(where: { speaks($0, code) }) {
                     return track
@@ -2130,12 +2131,13 @@ final class AetherPlayer {
             // languages too, for a Signs & Songs track over audio that isn't in them.
             pick = forced
         case .always:
-            pick = preferred() ?? tracks.first { $0.isDefault } ?? tracks.first
+            pick = wanted.isEmpty ? tracks.first { $0.isDefault } ?? tracks.first : preferred(among: tracks)
         case .smart:
             let audioWanted = wanted.contains { code in audioLanguage.map { Self.sameLanguage($0, code) } ?? false }
-            pick = audioWanted ? forced : preferred() ?? forced
+            pick = audioWanted ? forced : preferred(among: tracks) ?? forced
         case .default:
-            pick = preferred() ?? tracks.first { $0.isDefault && !Self.isForcedLike($0) } ?? forced
+            pick = preferred(among: tracks.filter { $0.isDefault || Self.isForcedLike($0) })
+                ?? tracks.first { $0.isDefault && !Self.isForcedLike($0) } ?? forced
         }
         if request.isTrailer {
             let listed = tracks.map { "\($0.id) \($0.language ?? "no language")\(Self.isForcedLike($0) ? " forced" : "")\($0.isDefault ? " default" : "")" }

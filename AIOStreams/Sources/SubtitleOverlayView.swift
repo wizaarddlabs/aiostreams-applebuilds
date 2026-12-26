@@ -782,7 +782,7 @@ final class SubtitleOverlayView: UIView {
     /**
      * The pictures showing now (PGS, DVB, DVD), as the Apple TV app places them. A picture's place is a share of the
      * disc's canvas, laid over the picture so an encode with the black bars cut off (1920x800) doesn't squash them
-     * (`canvas`). At the page's Size, about the edge each belongs to. Those in the lower half
+     * (`SubtitleCanvas`). At the page's Size, about the edge each belongs to. Those in the lower half
      * then move together so the lowest one's bottom sits at the subtitles' line, as discs often put them well above
      * it; those in the upper half stay where the disc put them.
      */
@@ -790,7 +790,7 @@ final class SubtitleOverlayView: UIView {
         guard !images.isEmpty else { return }
         let coded = CGSize(width: Int(assEngine?.sourceVideoWidth ?? 0), height: Int(assEngine?.sourceVideoHeight ?? 0))
         var placed = images.map { image -> (image: SubtitleImage, frame: CGRect, isLower: Bool) in
-            let canvas = Self.canvas(image.canvasSize, coded: coded, over: video)
+            let canvas = SubtitleCanvas.rect(image.canvasSize, coded: coded, over: video)
             let frame = CGRect(
                 x: canvas.minX + image.position.minX * canvas.width,
                 y: canvas.minY + image.position.minY * canvas.height,
@@ -803,22 +803,6 @@ final class SubtitleOverlayView: UIView {
             for i in placed.indices where placed[i].isLower { placed[i].frame.origin.y += line - lowest }
         }
         for (image, frame, _) in placed { UIImage(cgImage: image.cgImage).draw(in: frame) }
-    }
-
-    /**
-     * Where a disc's canvas lies on screen: as wide as the picture and centred on it. The canvas is in the video's
-     * coded pixels, which a DVD's 720x576 shown at 16:9 stretches, so it's stretched with them, as the engine's
-     * `SubtitleImage.canvasSize` asks; by its width alone, a DVD's subtitles came out up to 42% too tall. One with
-     * the shape of the picture on screen covers it.
-     */
-    static func canvas(_ canvas: CGSize, coded: CGSize, over video: CGRect) -> CGRect {
-        guard canvas.width > 0, canvas.height > 0, video.width > 0, video.height > 0 else { return video }
-        var height = canvas.height * video.width / canvas.width
-        if abs(height / video.height - 1) < 0.02 { return video }
-        if coded.width > 0, coded.height > 0 {
-            height = video.height * (canvas.height * coded.width) / (canvas.width * coded.height)
-        }
-        return CGRect(x: video.minX, y: video.midY - height / 2, width: video.width, height: height)
     }
 
     /// `rect` resized about the edge it belongs to: its bottom in the canvas's lower half, its top in the upper, its

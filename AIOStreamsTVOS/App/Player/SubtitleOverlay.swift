@@ -634,17 +634,12 @@ final class SubtitleOverlay: UIView {
 
     /**
      * A picture's position is a fraction of the source's canvas, which is laid
-     * over the picture width-aligned and centred, so a cue lands where the disc
-     * put it, the black bars included. Without a canvas, it's the picture.
+     * over the picture (`SubtitleCanvas`), so a cue lands where the disc put it,
+     * the black bars included. Without a canvas, it's the picture.
      * `canvasLower`: it sits in the canvas's lower half.
      */
     private func frame(for image: SubtitleImage, in rect: CGRect) -> (rect: CGRect, canvasLower: Bool) {
-        var canvas = rect
-        if image.canvasSize.width > 0, image.canvasSize.height > 0 {
-            let scale = rect.width / image.canvasSize.width
-            let height = image.canvasSize.height * scale
-            canvas = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)
-        }
+        let canvas = SubtitleCanvas.rect(image.canvasSize, coded: videoSize(), over: rect)
         let placed = CGRect(
             x: canvas.minX + image.position.minX * canvas.width,
             y: canvas.minY + image.position.minY * canvas.height,
