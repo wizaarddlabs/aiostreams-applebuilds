@@ -1503,7 +1503,7 @@ index 8cf7907fa..93168dd09 100644
    );
  }
 diff --git a/packages/web/src/features/player/next-episode.tsx b/packages/web/src/features/player/next-episode.tsx
-index a2637ec68..b2c390fe1 100644
+index a2637ec68..99076ad54 100644
 --- a/packages/web/src/features/player/next-episode.tsx
 +++ b/packages/web/src/features/player/next-episode.tsx
 @@ -4,6 +4,7 @@ import React from 'react';
@@ -1514,7 +1514,7 @@ index a2637ec68..b2c390fe1 100644
  import { useSession } from '@/lib/jellyfin/session';
  import { usePlaybackInfoOptions } from '@/lib/jellyfin/playback-info';
  import {
-@@ -406,7 +407,12 @@ export function useUpNextPrompt({
+@@ -406,7 +407,11 @@ export function useUpNextPrompt({
  
    // A player with a playlist of its own gets what plays next once this plays.
    const queueNext = useLatest(player.queueNext);
@@ -1522,8 +1522,7 @@ index a2637ec68..b2c390fe1 100644
 +  const queues =
 +    !!player.queueNext &&
 +    player.state.started &&
-+    // The iOS app only warms what's next, from when the countdown to it comes up; dismissed,
-+    // the warm is dropped.
++    // The iOS app only warms what's next, from when the countdown to it comes up.
 +    (currentHost().name !== 'ios-app' || shown);
    const canQueue = queues && autoplay && !asksFirst(stillWatching);
    React.useEffect(() => {

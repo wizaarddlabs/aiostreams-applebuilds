@@ -75,7 +75,8 @@ final class AetherPlayer {
     private var refusedStatus: Int?
     /// AVPlayer's own subtitle lines, read for the overlay (`attachCaptions`).
     private lazy var captions = NativeCaptions { [weak self] cues in
-        guard let self, self.readsCaptions else { return }
+        // Not over an added subtitle's, which the engine lists: AVPlayer has no lines of its own then.
+        guard let self, self.readsCaptions, self.engine.subtitleCues.isEmpty else { return }
         self.subtitles.setCues(cues)
     }
     /// The file's buffer, stalls, dropped frames and rates, for the report.
@@ -3139,8 +3140,9 @@ final class AetherPlayer {
         // Off at once; on only once the window shows (`showSubtitlesInWindow`), as picking the
         // rendition makes AVPlayer fetch it, which held up the window's start.
         if !on { engine.setNativeSubtitleRendering(false) }
-        // A line read before the window took the video would stay on under it.
-        if on, engine.videoRoute == .remoteBypass { subtitles.setCues([]) }
+        // A line read before the window took the video would stay on under it; an added subtitle's stay, as the
+        // engine lists them once.
+        if on, engine.videoRoute == .remoteBypass { subtitles.setCues(engine.subtitleCues) }
         attachCaptions()
         // Closed out in the background: the engine lets the video go, so it's opened again on the way back.
         if !on, UIApplication.shared.applicationState == .background { heldByWindow = false }

@@ -112,6 +112,8 @@ final class PlayerChannel {
     /// Whether the address about to load is a live playlist is being asked (`LiveHLS`): what the engine says
     /// meanwhile is still the last video's.
     private var askingLive = false
+    /// Where the page seeked to meanwhile, in seconds: the engine has nothing loading to keep it for.
+    private var askedStart: Double?
     /// The app's own pause and play of a channel that started frozen is under way (`nudgeFrozenLiveStart`),
     /// which the page isn't told of.
     private var nudging = false
@@ -121,13 +123,16 @@ final class PlayerChannel {
     private var warming: Task<Void, Never>?
     /// The video's buffer, stalls, dropped frames and time played, for its statistics and the report.
     private var health = PlaybackHealth()
-    /// The title the page shows for the video, kept as it closes, to name it in the last video's report.
+    /// The title the page shows, and the one it showed first once this video had loaded, which names it in its
+    /// report: moving on, the page names the next video before it loads it.
     private var title: String?
+    private var loadedTitle: String?
     /// The last video's report as it stopped, ended or failed, until the app quits.
     private var lastVideo: [String]?
     /// AVPlayer's own subtitle lines, read for the overlay.
     private lazy var captions = NativeCaptions { [weak self] cues in
-        guard let self, self.engine.videoRoute == .remoteBypass else { return }
+        // Not over an added subtitle's, which the engine lists: AVPlayer has no lines of its own then.
+        guard let self, self.engine.videoRoute == .remoteBypass, self.engine.subtitleCues.isEmpty else { return }
         self.overlay.setCues(cues)
     }
     private var thumbnailBusy = false
@@ -339,9 +344,11 @@ final class PlayerChannel {
      */
     private func applySubtitleReach() {
         let delay = overlay.delay
-        // The one shown, and the one the page's subtitle sync reads the lines of.
+        // The one shown, and the one the page's subtitle sync reads the lines of; not the latter on a catch-up,
+        // whose panel may refuse the second read: its lines come as the video's own read passes them.
+        let synced = archive == nil ? lines.track : nil
         let isText = engine.subtitleTracks.contains {
-            !$0.isExternal && ($0.id == engine.activeSubtitleTrackIndex || $0.id == lines.track) && !Self.isPictureCodec($0.codec)
+            !$0.isExternal && ($0.id == engine.activeSubtitleTrackIndex || $0.id == synced) && !Self.isPictureCodec($0.codec)
         }
         let early = isText ? 60 : delay < -10 ? min(5 - delay, 60) : 0, late = max(60, delay + 5)
         if engine.maximumSubtitleAdvanceSeconds != early { engine.maximumSubtitleAdvanceSeconds = early }
@@ -405,7 +412,7 @@ final class PlayerChannel {
             .store(in: &bag)
         engine.$isBuffering.removeDuplicates()
             .sink { [weak self] buffering in
-                guard let self else { return }
+                guard let self, !self.askingLive else { return }
                 // Held, the page goes on seeing buffering until the video plays where it asked.
                 self.state(["buffering": buffering || self.holding])
                 // Waiting for data mid-play; a seek and a load wait too, by design.
@@ -623,7 +630,7 @@ final class PlayerChannel {
     /// now playing starts, and a live channel as one.
     private var nowPlayingReading: NowPlaying.Reading {
         guard hasMedia else { return .init() }
-        return .init(seconds: holding ? shownSeconds : engine.currentTime + archiveOffset,
+        return .init(seconds: holding || askingLive ? shownSeconds : engine.currentTime + archiveOffset,
                      duration: engine.duration > 0 ? shownDuration(engine.duration) : nil,
                      isLive: engine.isLive, speed: shownSpeed)
     }
@@ -738,7 +745,9 @@ final class PlayerChannel {
     /// The page's last load, from where the title is: by the engine, or `place` where it has let the title go.
     private func resumeLoad(at place: Double?) -> (message: [String: Any], position: Double)? {
         guard var message = lastLoad else { return nil }
-        let position = (engine.currentTime > 0 ? engine.currentTime : place ?? 0) + archiveOffset
+        // One that hadn't loaded yet has no place of its own: where it was to start.
+        let from = loadedThisLoad ? place ?? 0 : (JSON.number(message["startMs"]) ?? 0) / 1000 - archiveOffset
+        let position = (engine.currentTime > 0 ? engine.currentTime : from) + archiveOffset
         message["startMs"] = JSON.flag(message["live"]) == true ? 0 : JSON.finite(max(position, 0) * 1000)
         return (message, position)
     }
@@ -809,6 +818,13 @@ final class PlayerChannel {
         // Its stream is being opened again: it starts there instead.
         if awaiting != nil {
             awaiting?.message["startMs"] = JSON.finite(max(seconds, 0) * 1000)
+            shownSeconds = seconds
+            return state(["positionMs": JSON.finite(seconds * 1000)])
+        }
+        // Whether it's live is being asked: it starts there instead.
+        if askingLive {
+            askedStart = max(seconds, 0)
+            lastLoad?["startMs"] = JSON.finite(max(seconds, 0) * 1000)
             shownSeconds = seconds
             return state(["positionMs": JSON.finite(seconds * 1000)])
         }
@@ -1218,7 +1234,7 @@ final class PlayerChannel {
         // Not one that never opened, which would take the place of a report worth having; one that failed to counts.
         guard loadedURL != nil, !ended, loadedThisLoad || ending.hasPrefix("failed") else { return }
         let at = Int(shownSeconds)
-        lastVideo = ["Last video: \(title ?? "?"), \(ending)"
+        lastVideo = ["Last video: \(loadedTitle ?? title ?? "?"), \(ending)"
             + (at > 0 ? String(format: " at %d:%02d:%02d", at / 3600, at / 60 % 60, at % 60) : "")
             + ", \(Date().formatted(date: .omitted, time: .standard))"]
             + PlayerReport.lines(engine, health: health, upscales: playingUpscaled == true)
@@ -1414,7 +1430,7 @@ final class PlayerChannel {
         ]
         if holding { full["buffering"] = true }
         if loadedURL != nil {
-            full["positionMs"] = JSON.finite((holding ? shownSeconds : engine.currentTime + archiveOffset) * 1000)
+            full["positionMs"] = JSON.finite((holding || askingLive ? shownSeconds : engine.currentTime + archiveOffset) * 1000)
             if engine.duration > 0 { full["durationMs"] = JSON.finite(shownDuration(engine.duration) * 1000) }
             if let range = lastLiveRange {
                 full["liveRange"] = ["startMs": Double(range.start) * 1000, "endMs": Double(range.end) * 1000]
@@ -1516,6 +1532,7 @@ final class PlayerChannel {
             // Settings > Player > Leaving the app, as the Android app reads them.
             if let item {
                 title = [item["title"], item["subtitle"]].compactMap { $0 as? String }.joined(separator: " · ")
+                if loadedThisLoad, loadedTitle == nil { loadedTitle = title }
                 playsInBackground = JSON.flag(item["background"]) == true
                 leavingChanged(JSON.flag(item["pip"]) != false)
             }
@@ -1702,6 +1719,7 @@ final class PlayerChannel {
         if !reopen {
             // A video the page loads: what the last one kept goes.
             keepLastVideo("another video took its place")
+            loadedTitle = nil
             skipEnds = []
             health = PlaybackHealth()
             pageURL = message["url"] as? String
@@ -1828,6 +1846,7 @@ final class PlayerChannel {
         ownSubtitle = nil
         lastPickedOver = nil
         liveOnAVPlayer = onAVPlayer
+        nudging = false
         positionHeld = false
         playingUpscaled = nil
         ended = false
@@ -1859,6 +1878,7 @@ final class PlayerChannel {
         let asks = !reopen && !options.isLive && !sequential && archive == nil && !trailer && !fromEngine
             && !url.isFileURL && UIApplication.shared.applicationState != .background && LiveHLS.mayBePlaylist(url)
         askingLive = asks
+        askedStart = nil
         // Not the last video going on under this one's name meanwhile.
         if asks, engine.state != .idle {
             engine.deactivatesAudioSessionOnStop = false
@@ -1881,7 +1901,8 @@ final class PlayerChannel {
             }
             do {
                 // A straight read can't start partway.
-                let from = startMs > 0 && !sequential ? startMs / 1000 : nil
+                let start = self.askedStart ?? startMs / 1000
+                let from = start > 0 && !sequential ? start : nil
                 try await self.engine.load(url: url, startPosition: from, options: options, audioSourceStreamIndex: audioIndex)
                 guard current == self.generation else { return }
                 if self.loadsOnAVPlayer {
@@ -2336,7 +2357,9 @@ final class PlayerChannel {
         framesIdle?.cancel()
         let item = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, !self.thumbnailBusy, let frames = self.frames else { return }
+                guard let self, let frames = self.frames else { return }
+                // One still being made: asked again later.
+                if self.thumbnailBusy { return self.keepFramesOpen() }
                 self.frames = nil
                 Task { await frames.shutdown() }
             }
