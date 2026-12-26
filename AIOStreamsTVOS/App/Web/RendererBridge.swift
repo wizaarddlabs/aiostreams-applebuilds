@@ -204,6 +204,7 @@ enum RendererBridge {
         'dialogue-boost',
         'night-mode',
         'audio-delay',
+        'dolby-digital',
         'hdr-subtitle-brightness',
       ],
     },

@@ -1,0 +1,241 @@
+diff --git a/packages/web/src/app/settings/audio.tsx b/packages/web/src/app/settings/audio.tsx
+index 6a9105d..246f573 100644
+--- a/packages/web/src/app/settings/audio.tsx
++++ b/packages/web/src/app/settings/audio.tsx
+@@ -178,6 +178,8 @@ function OutputCard() {
+   // core, or whole with DTS-HD), nothing is left for it.
+   const allPassedThrough =
+     passthroughOn && bitstreamFormats.truehd && bitstreamFormats.dts;
++  // A link that needs Dolby Digital takes the rendered objects only as stereo, so the app leaves them out.
++  const convertsSurround = encodes && ac3Encode;
+   return (
+     <SettingsCard name="output" title={t`Output`} holds="device">
+       {options.includes('audio-device') && !layer && <AudioDeviceSelect />}
+@@ -320,11 +322,12 @@ function OutputCard() {
+           label={objectText.label}
+           help={tvHelp(objectText.help, [
+             [!channelsAuto, 'tvOutput.needsAutomatic'],
++            [convertsSurround, 'objectAudio.dolbyDigital'],
+             [allPassedThrough, 'objectAudio.allPassedThrough'],
+             [passthroughOn, 'objectAudio.notPassedThrough'],
+           ])}
+           value={objectAudio}
+-          disabled={!channelsAuto || allPassedThrough}
++          disabled={!channelsAuto || convertsSurround || allPassedThrough}
+           onValueChange={setObjectAudio}
+         />
+       )}
+@@ -333,10 +336,16 @@ function OutputCard() {
+           label={objectText.layoutLabel}
+           help={tvHelp(objectText.layoutHelp, [
+             [!channelsAuto, 'tvOutput.needsAutomatic'],
++            [convertsSurround, 'objectAudio.dolbyDigital'],
+             [allPassedThrough, 'objectAudio.allPassedThrough'],
+             [!objectAudio, 'objectAudio.off'],
+           ])}
+-          disabled={!channelsAuto || !objectAudio || allPassedThrough}
++          disabled={
++            !channelsAuto ||
++            !objectAudio ||
++            convertsSurround ||
++            allPassedThrough
++          }
+           options={OBJECT_AUDIO_LAYOUTS.map((l) => ({
+             value: l,
+             label: objectText.layouts[l],
+diff --git a/packages/web/src/lib/hosts/shell/tvos-text.ts b/packages/web/src/lib/hosts/shell/tvos-text.ts
+index 9b11992..9279be9 100644
+--- a/packages/web/src/lib/hosts/shell/tvos-text.ts
++++ b/packages/web/src/lib/hosts/shell/tvos-text.ts
+@@ -56,6 +56,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disk",
+     "objectAudio.allPassedThrough": "Bitstream passthrough already sends TrueHD and DTS.",
+     "objectAudio.notPassedThrough": "With Bitstream passthrough on, it renders only the formats not picked in Formats.",
++    "objectAudio.dolbyDigital": "Off while other surround sound is turned into Dolby Digital.",
+     "tvOutput.needsAutomatic": "Needs Channels on Automatic.",
+     "objectAudio.off": "Turn object audio on to choose.",
+     "subtitles.styledHelp": "Styled subtitles, common in anime, keep their own fonts, colours and placement unless this is on, which gives their dialogue your style, while signs and songs keep their look. Blu-ray and DVD subtitles keep their look, at the size chosen above.",
+@@ -135,6 +136,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "القرص",
+     "objectAudio.allPassedThrough": "يرسل تمرير Bitstream بالفعل TrueHD وDTS.",
+     "objectAudio.notPassedThrough": "عند تشغيل تمرير Bitstream، يعرض فقط الصيغ غير المختارة في الصيغ.",
++    "objectAudio.dolbyDigital": "متوقف أثناء تحويل الصوت المحيطي الآخر إلى Dolby Digital.",
+     "tvOutput.needsAutomatic": "يتطلب ضبط القنوات على تلقائي.",
+     "objectAudio.off": "شغّل الصوت القائم على الكائنات للاختيار.",
+     "subtitles.styledHelp": "تحتفظ الترجمة المنسّقة، الشائعة في الأنمي، بخطوطها وألوانها ومواضعها ما لم يكن هذا الخيار مفعّلًا، وعندها يأخذ الحوار نمطك، بينما تحتفظ اللافتات والأغاني بمظهرها. أما ترجمة Blu-ray وDVD فتحتفظ بمظهرها بالحجم المحدد أعلاه.",
+@@ -214,6 +216,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disc",
+     "objectAudio.allPassedThrough": "El pas directe del bitstream ja envia TrueHD i DTS.",
+     "objectAudio.notPassedThrough": "Amb el pas directe del bitstream activat, només renderitza els formats que no s'han triat a Formats.",
++    "objectAudio.dolbyDigital": "Desactivat mentre la resta de so envoltant es converteix a Dolby Digital.",
+     "tvOutput.needsAutomatic": "Necessita Canals en Automàtic.",
+     "objectAudio.off": "Activa l'àudio d'objectes per triar.",
+     "subtitles.styledHelp": "Els subtítols amb estil, habituals a l'anime, conserven les seves tipografies, colors i posició, tret que això estigui activat. Llavors el diàleg adopta el teu estil, mentre que els rètols i les cançons conserven el seu aspecte. Els subtítols de Blu-ray i DVD conserven el seu aspecte, a la mida triada a dalt.",
+@@ -293,6 +296,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Datenträger",
+     "objectAudio.allPassedThrough": "Bitstream-Passthrough sendet TrueHD und DTS bereits.",
+     "objectAudio.notPassedThrough": "Bei eingeschaltetem Bitstream-Passthrough rendert es nur die Formate, die unter Formate nicht ausgewählt sind.",
++    "objectAudio.dolbyDigital": "Aus, solange anderer Surround-Ton in Dolby Digital umgewandelt wird.",
+     "tvOutput.needsAutomatic": "Erfordert Kanäle auf Automatisch.",
+     "objectAudio.off": "Schalte Objektaudio ein, um auszuwählen.",
+     "subtitles.styledHelp": "Formatierte Untertitel, wie sie bei Anime üblich sind, behalten ihre eigenen Schriftarten, Farben und Positionen, außer diese Option ist aktiviert. Dann übernimmt der Dialog deinen Stil, während Schilder und Songs ihr Aussehen behalten. Blu-ray- und DVD-Untertitel behalten ihr Aussehen, in der oben gewählten Größe.",
+@@ -372,6 +376,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Δίσκος",
+     "objectAudio.allPassedThrough": "Η Διέλευση bitstream στέλνει ήδη TrueHD και DTS.",
+     "objectAudio.notPassedThrough": "Με ενεργή τη Διέλευση bitstream, αποδίδει μόνο τις μορφές που δεν έχουν επιλεγεί στις Μορφές.",
++    "objectAudio.dolbyDigital": "Ανενεργό όσο ο υπόλοιπος ήχος surround μετατρέπεται σε Dolby Digital.",
+     "tvOutput.needsAutomatic": "Απαιτεί τα Κανάλια σε Αυτόματα.",
+     "objectAudio.off": "Ενεργοποιήστε τον ήχο βάσει αντικειμένων για να επιλέξετε.",
+     "subtitles.styledHelp": "Οι υπότιτλοι με μορφοποίηση, συνηθισμένοι στα anime, διατηρούν τις δικές τους γραμματοσειρές, χρώματα και θέση, εκτός αν είναι ενεργό αυτό, που εφαρμόζει το δικό σου στιλ στους διαλόγους, ενώ οι επιγραφές και τα τραγούδια διατηρούν την εμφάνισή τους. Οι υπότιτλοι Blu-ray και DVD διατηρούν την εμφάνισή τους, στο μέγεθος που επιλέγεις παραπάνω.",
+@@ -451,6 +456,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disco",
+     "objectAudio.allPassedThrough": "El passthrough de bitstream ya envía TrueHD y DTS.",
+     "objectAudio.notPassedThrough": "Con el passthrough de bitstream activado, solo renderiza los formatos que no se han elegido en Formatos.",
++    "objectAudio.dolbyDigital": "Desactivado mientras el resto del sonido envolvente se convierte a Dolby Digital.",
+     "tvOutput.needsAutomatic": "Necesita Canales en Automático.",
+     "objectAudio.off": "Activa el audio de objetos para elegir.",
+     "subtitles.styledHelp": "Los subtítulos con estilo, habituales en el anime, conservan sus propias fuentes, colores y posición, salvo que esto esté activado: entonces el diálogo toma tu estilo, y los carteles y las canciones conservan su aspecto. Los subtítulos de Blu-ray y DVD conservan su aspecto, con el tamaño elegido arriba.",
+@@ -530,6 +536,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Levy",
+     "objectAudio.allPassedThrough": "Bitstream-läpivienti lähettää jo TrueHD:n ja DTS:n.",
+     "objectAudio.notPassedThrough": "Kun bitstream-läpivienti on päällä, se renderöi vain formaatit, joita ei ole valittu kohdassa Formaatit.",
++    "objectAudio.dolbyDigital": "Pois käytöstä, kun muu tilaääni muunnetaan Dolby Digitaliksi.",
+     "tvOutput.needsAutomatic": "Vaatii, että Kanavat on Automaattinen.",
+     "objectAudio.off": "Laita objektiääni päälle valitaksesi.",
+     "subtitles.styledHelp": "Tyyliteltyt tekstitykset, joita on usein animessa, säilyttävät omat fonttinsa, värinsä ja sijaintinsa, ellei tämä ole päällä. Silloin vuoropuhelu saa sinun tyylisi, ja kyltit ja laulut säilyttävät ulkoasunsa. Blu-ray- ja DVD-tekstitykset säilyttävät ulkoasunsa yllä valitussa koossa.",
+@@ -609,6 +616,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disque",
+     "objectAudio.allPassedThrough": "Le passthrough bitstream envoie déjà le TrueHD et le DTS.",
+     "objectAudio.notPassedThrough": "Avec le passthrough bitstream activé, il ne rend que les formats non choisis dans Formats.",
++    "objectAudio.dolbyDigital": "Désactivé tant que les autres sons surround sont convertis en Dolby Digital.",
+     "tvOutput.needsAutomatic": "Nécessite Canaux sur Automatique.",
+     "objectAudio.off": "Activez l'audio objet pour choisir.",
+     "subtitles.styledHelp": "Les sous-titres stylisés, courants dans les animes, gardent leurs propres polices, couleurs et positions, sauf si cette option est activée : les dialogues prennent alors votre style, tandis que les panneaux et les chansons gardent leur apparence. Les sous-titres Blu-ray et DVD gardent leur apparence, à la taille choisie ci-dessus.",
+@@ -688,6 +696,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "דיסק",
+     "objectAudio.allPassedThrough": "העברת Bitstream ישירה כבר שולחת TrueHD ו־DTS.",
+     "objectAudio.notPassedThrough": "כשהעברת Bitstream ישירה פועלת, הוא מעבד רק את הפורמטים שלא נבחרו בפורמטים.",
++    "objectAudio.dolbyDigital": "כבוי כל עוד צליל היקפי אחר מומר ל-Dolby Digital.",
+     "tvOutput.needsAutomatic": "דורש ערוצים במצב אוטומטי.",
+     "objectAudio.off": "הפעילו שמע מבוסס אובייקטים כדי לבחור.",
+     "subtitles.styledHelp": "כתוביות מעוצבות, הנפוצות באנימה, שומרות על הגופנים, הצבעים והמיקום שלהן, אלא אם אפשרות זו פועלת, ואז הדיאלוג מקבל את הסגנון שנבחר, ואילו שלטים ושירים שומרים על המראה שלהם. כתוביות Blu-ray ו־DVD שומרות על המראה שלהן, בגודל שנבחר למעלה.",
+@@ -767,6 +776,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disk",
+     "objectAudio.allPassedThrough": "Passthrough bitstream sudah mengirim TrueHD dan DTS.",
+     "objectAudio.notPassedThrough": "Saat passthrough bitstream aktif, fitur ini hanya merender format yang tidak dipilih di Format.",
++    "objectAudio.dolbyDigital": "Nonaktif selama suara surround lain diubah menjadi Dolby Digital.",
+     "tvOutput.needsAutomatic": "Memerlukan Saluran pada Otomatis.",
+     "objectAudio.off": "Nyalakan audio objek untuk memilih.",
+     "subtitles.styledHelp": "Subtitel bergaya, yang umum dalam anime, mempertahankan font, warna, dan posisinya sendiri kecuali opsi ini diaktifkan. Jika aktif, dialog memakai gaya Anda, sedangkan tanda dan lagu mempertahankan tampilannya. Subtitel Blu-ray dan DVD mempertahankan tampilannya, pada ukuran yang dipilih di atas.",
+@@ -846,6 +856,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disco",
+     "objectAudio.allPassedThrough": "Il passthrough bitstream invia già TrueHD e DTS.",
+     "objectAudio.notPassedThrough": "Con il passthrough bitstream attivo, esegue il rendering solo dei formati non scelti in Formati.",
++    "objectAudio.dolbyDigital": "Disattivato mentre l'altro audio surround viene convertito in Dolby Digital.",
+     "tvOutput.needsAutomatic": "Richiede Canali su Automatico.",
+     "objectAudio.off": "Attiva l'audio a oggetti per scegliere.",
+     "subtitles.styledHelp": "I sottotitoli con stile, comuni negli anime, mantengono font, colori e posizione propri, a meno che questa opzione sia attiva: in tal caso i dialoghi assumono il tuo stile, mentre cartelli e canzoni mantengono il loro aspetto. I sottotitoli Blu-ray e DVD mantengono il loro aspetto, nella dimensione scelta qui sopra.",
+@@ -925,6 +936,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Cakera",
+     "objectAudio.allPassedThrough": "Passthrough bitstream sudah menghantar TrueHD dan DTS.",
+     "objectAudio.notPassedThrough": "Apabila passthrough bitstream dihidupkan, ia hanya memaparkan format yang tidak dipilih dalam Format.",
++    "objectAudio.dolbyDigital": "Dimatikan semasa bunyi keliling lain ditukar kepada Dolby Digital.",
+     "tvOutput.needsAutomatic": "Memerlukan Saluran pada Automatik.",
+     "objectAudio.off": "Hidupkan audio objek untuk memilih.",
+     "subtitles.styledHelp": "Sarikata berstail, yang biasa dalam anime, mengekalkan fon, warna dan kedudukannya sendiri melainkan tetapan ini dihidupkan, dan dialog mengikut gaya anda, manakala papan tanda dan lagu mengekalkan rupanya. Sarikata Blu-ray dan DVD mengekalkan rupanya, pada saiz yang dipilih di atas.",
+@@ -1004,6 +1016,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disk",
+     "objectAudio.allPassedThrough": "Bitstream-gjennomføring sender allerede TrueHD og DTS.",
+     "objectAudio.notPassedThrough": "Med bitstream-gjennomføring på gjengir den bare formatene som ikke er valgt under Formater.",
++    "objectAudio.dolbyDigital": "Av mens annen surroundlyd gjøres om til Dolby Digital.",
+     "tvOutput.needsAutomatic": "Krever Kanaler på Automatisk.",
+     "objectAudio.off": "Slå på objektlyd for å velge.",
+     "subtitles.styledHelp": "Undertekster med stil, vanlig i anime, beholder sine egne skrifttyper, farger og plassering, med mindre dette er slått på. Da får dialogen din stil, mens skilt og sanger beholder utseendet sitt. Undertekster fra Blu-ray og DVD beholder utseendet sitt, i størrelsen som er valgt ovenfor.",
+@@ -1083,6 +1096,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Schijf",
+     "objectAudio.allPassedThrough": "Bitstream-passthrough stuurt TrueHD en DTS al door.",
+     "objectAudio.notPassedThrough": "Met bitstream-passthrough aan rendert het alleen de formaten die niet bij Formaten zijn gekozen.",
++    "objectAudio.dolbyDigital": "Uit zolang ander surroundgeluid wordt omgezet naar Dolby Digital.",
+     "tvOutput.needsAutomatic": "Vereist Kanalen op Automatisch.",
+     "objectAudio.off": "Zet objectaudio aan om te kiezen.",
+     "subtitles.styledHelp": "Ondertitels met opmaak, vaak bij anime, behouden hun eigen lettertypen, kleuren en plaatsing, tenzij dit is ingeschakeld. Dan krijgt de dialoog jouw stijl, terwijl borden en liedjes hun uiterlijk behouden. Blu-ray- en DVD-ondertitels behouden hun uiterlijk, op de hierboven gekozen grootte.",
+@@ -1162,6 +1176,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Dysk",
+     "objectAudio.allPassedThrough": "Przekazywanie bitstreamu już wysyła TrueHD i DTS.",
+     "objectAudio.notPassedThrough": "Przy włączonym przekazywaniu bitstreamu renderuje tylko formaty niewybrane w Formatach.",
++    "objectAudio.dolbyDigital": "Wyłączone, gdy inny dźwięk przestrzenny jest zamieniany na Dolby Digital.",
+     "tvOutput.needsAutomatic": "Wymaga ustawienia Kanały na Automatycznie.",
+     "objectAudio.off": "Włącz dźwięk obiektowy, aby wybrać.",
+     "subtitles.styledHelp": "Stylizowane napisy, popularne w anime, zachowują własne czcionki, kolory i położenie, chyba że ta opcja jest włączona. Wtedy dialogi dostają Twój styl, a napisy ekranowe i piosenki zachowują swój wygląd. Napisy z płyt Blu-ray i DVD zachowują swój wygląd, w rozmiarze wybranym powyżej.",
+@@ -1241,6 +1256,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disco",
+     "objectAudio.allPassedThrough": "O passthrough de bitstream já envia o TrueHD e o DTS.",
+     "objectAudio.notPassedThrough": "Com o passthrough de bitstream ativado, só renderiza os formatos não escolhidos em Formatos.",
++    "objectAudio.dolbyDigital": "Desativado enquanto o outro som surround é convertido em Dolby Digital.",
+     "tvOutput.needsAutomatic": "Requer Canais em Automático.",
+     "objectAudio.off": "Ative o áudio de objetos para escolher.",
+     "subtitles.styledHelp": "As legendas com estilo, comuns em anime, mantêm os seus próprios tipos de letra, cores e posição, a menos que esta opção esteja ativada: nesse caso, os diálogos assumem o seu estilo e as placas e as canções mantêm o seu aspeto. As legendas de Blu-ray e DVD mantêm o seu aspeto, no tamanho escolhido acima.",
+@@ -1320,6 +1336,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disco",
+     "objectAudio.allPassedThrough": "O passthrough de bitstream já envia TrueHD e DTS.",
+     "objectAudio.notPassedThrough": "Com o passthrough de bitstream ativado, renderiza só os formatos não escolhidos em Formatos.",
++    "objectAudio.dolbyDigital": "Desativado enquanto os outros sons surround são convertidos em Dolby Digital.",
+     "tvOutput.needsAutomatic": "Requer Canais em Automático.",
+     "objectAudio.off": "Ative o áudio de objetos para escolher.",
+     "subtitles.styledHelp": "Legendas estilizadas, comuns em animes, mantêm suas próprias fontes, cores e posição, a menos que esta opção esteja ativada: nesse caso, os diálogos assumem o seu estilo, e as placas e as músicas mantêm a aparência. As legendas de Blu-ray e DVD mantêm a aparência, no tamanho escolhido acima.",
+@@ -1399,6 +1416,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disc",
+     "objectAudio.allPassedThrough": "Transmiterea bitstream trimite deja TrueHD și DTS.",
+     "objectAudio.notPassedThrough": "Cu transmiterea bitstream activată, randează doar formatele care nu sunt alese în Formate.",
++    "objectAudio.dolbyDigital": "Dezactivat cât timp celelalte sunete surround sunt convertite în Dolby Digital.",
+     "tvOutput.needsAutomatic": "Necesită Canale pe Automat.",
+     "objectAudio.off": "Activează sunetul pe obiecte pentru a alege.",
+     "subtitles.styledHelp": "Subtitrările formatate, frecvente la anime, își păstrează fonturile, culorile și poziția, cu excepția cazului în care aceasta este activată: atunci dialogurile preiau stilul tău, iar inscripțiile și melodiile își păstrează aspectul. Subtitrările Blu-ray și DVD își păstrează aspectul, la dimensiunea aleasă mai sus.",
+@@ -1478,6 +1496,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Диск",
+     "objectAudio.allPassedThrough": "Передача битстрима уже отправляет TrueHD и DTS.",
+     "objectAudio.notPassedThrough": "При включённой передаче битстрима обрабатывает только форматы, не выбранные в разделе «Форматы».",
++    "objectAudio.dolbyDigital": "Выключено, пока остальной объёмный звук преобразуется в Dolby Digital.",
+     "tvOutput.needsAutomatic": "Требуется Каналы: Автоматически.",
+     "objectAudio.off": "Включите объектный звук, чтобы выбрать.",
+     "subtitles.styledHelp": "Стилизованные субтитры, распространённые в аниме, сохраняют свои шрифты, цвета и расположение, если эта функция не включена: тогда диалоги получают ваш стиль, а надписи и песни сохраняют свой вид. Субтитры Blu-ray и DVD сохраняют свой вид в размере, выбранном выше.",
+@@ -1557,6 +1576,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disk",
+     "objectAudio.allPassedThrough": "Prepuščanje bitnega toka že pošilja TrueHD in DTS.",
+     "objectAudio.notPassedThrough": "Ko je prepuščanje bitnega toka vklopljeno, upodablja le formate, ki niso izbrani v Formatih.",
++    "objectAudio.dolbyDigital": "Izklopljeno, dokler se drug prostorski zvok pretvarja v Dolby Digital.",
+     "tvOutput.needsAutomatic": "Zahteva Kanale na Samodejno.",
+     "objectAudio.off": "Vklopite objektni zvok, da izberete.",
+     "subtitles.styledHelp": "Stilizirani podnapisi, pogosti pri animeju, obdržijo svoje pisave, barve in položaj, razen če je to vklopljeno: takrat dialogi dobijo vaš slog, napisi in pesmi pa ohranijo svoj videz. Podnapisi Blu-ray in DVD ohranijo svoj videz v velikosti, izbrani zgoraj.",
+@@ -1636,6 +1656,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disk",
+     "objectAudio.allPassedThrough": "Bitstream-genomföring skickar redan TrueHD och DTS.",
+     "objectAudio.notPassedThrough": "När bitstream-genomföring är på renderar den bara de format som inte är valda under Format.",
++    "objectAudio.dolbyDigital": "Av medan annat surroundljud görs om till Dolby Digital.",
+     "tvOutput.needsAutomatic": "Kräver Kanaler på Automatisk.",
+     "objectAudio.off": "Slå på objektljud för att välja.",
+     "subtitles.styledHelp": "Formaterade undertexter, vanliga i anime, behåller sina egna typsnitt, färger och placering, om inte detta är på. Då får dialogen din stil, medan skyltar och sånger behåller sitt utseende. Undertexter från Blu-ray och DVD behåller sitt utseende, i storleken som valts ovan.",
+@@ -1715,6 +1736,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Disk",
+     "objectAudio.allPassedThrough": "Bitstream aktarımı TrueHD ve DTS'yi zaten gönderiyor.",
+     "objectAudio.notPassedThrough": "Bitstream aktarımı açıkken yalnızca Biçimler'de seçilmemiş biçimleri işler.",
++    "objectAudio.dolbyDigital": "Diğer surround sesler Dolby Digital'e dönüştürülürken kapalıdır.",
+     "tvOutput.needsAutomatic": "Kanallar'ın Otomatik olmasını gerektirir.",
+     "objectAudio.off": "Seçmek için nesne tabanlı sesi açın.",
+     "subtitles.styledHelp": "Animelerde sık görülen biçimlendirilmiş altyazılar, bu ayar açık olmadıkça kendi yazı tiplerini, renklerini ve konumlarını korur. Ayar açıksa diyaloglar sizin stilinizi alır; tabelalar ve şarkılar görünümlerini korur. Blu-ray ve DVD altyazıları görünümlerini, yukarıda seçilen boyutta korur.",
+@@ -1794,6 +1816,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "Ổ đĩa",
+     "objectAudio.allPassedThrough": "Truyền thẳng bitstream đã gửi TrueHD và DTS.",
+     "objectAudio.notPassedThrough": "Khi bật Truyền thẳng bitstream, tính năng này chỉ kết xuất các định dạng không được chọn trong Định dạng.",
++    "objectAudio.dolbyDigital": "Tắt khi âm thanh vòm khác được chuyển thành Dolby Digital.",
+     "tvOutput.needsAutomatic": "Cần đặt Kênh thành Tự động.",
+     "objectAudio.off": "Bật âm thanh đối tượng để chọn.",
+     "subtitles.styledHelp": "Phụ đề có kiểu, phổ biến trong anime, giữ phông chữ, màu sắc và vị trí riêng trừ khi bật tùy chọn này, khi đó lời thoại sẽ theo kiểu của bạn, còn biển hiệu và bài hát vẫn giữ nguyên giao diện. Phụ đề Blu-ray và DVD giữ nguyên giao diện, ở kích thước đã chọn ở trên.",
+@@ -1873,6 +1896,7 @@ const TEXT = {
+     "player.softwareCacheDisk": "磁盘",
+     "objectAudio.allPassedThrough": "比特流直通已在发送 TrueHD 和 DTS。",
+     "objectAudio.notPassedThrough": "开启比特流直通时，它只渲染未在“格式”中选择的格式。",
++    "objectAudio.dolbyDigital": "将其他环绕声转换为 Dolby Digital 时关闭。",
+     "tvOutput.needsAutomatic": "需要将频道设为自动。",
+     "objectAudio.off": "打开对象音频后才能选择。",
+     "subtitles.styledHelp": "动漫中常见的样式化字幕会保留自己的字体、颜色和位置，开启此选项后，对白会采用你设置的样式，标牌和歌曲则保留原有外观。蓝光和 DVD 字幕保留原有外观，大小按上方所选设置。",

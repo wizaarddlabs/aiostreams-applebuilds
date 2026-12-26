@@ -653,10 +653,11 @@ final class AetherPlayer {
         // TrueHD, DTS and DTS-HD can't leave an Apple TV as a bitstream, so they're decoded and reach
         // the receiver as multichannel PCM, up to 7.1, as Infuse plays them: TrueHD Atmos and DTS:X
         // as their 7.1, without the objects and heights, unless the page's Object audio switch is on
-        // (below). A TV's plain ARC takes only stereo PCM, so a soundbar behind one gets stereo;
-        // `.surroundCompat` would give it Dolby Digital Plus 5.1 instead, lossy, with 7.1 folded into
-        // 5.1, which is why it isn't used. E-AC-3 and AC-3 are copied on the AVPlayer route either way.
-        options.audioBridgeMode = .lossless
+        // (below). A TV's plain ARC and optical take only stereo PCM, so a soundbar behind one gets stereo,
+        // unless the page's Turn other surround sound into Dolby Digital is on: `.surroundCompat` gives it Dolby
+        // Digital Plus 5.1 instead, lossy, with 7.1 folded into 5.1, which is why it's off by default. E-AC-3 and
+        // AC-3 are copied on the AVPlayer route either way.
+        options.audioBridgeMode = settings.encodesSurround ? .surroundCompat : .lossless
         // The page's Object audio switch, off by default: the engine renders TrueHD Atmos objects and
         // DTS:X heights into the page's Speakers layout, 7.1.4 (the default) or 9.1.6, the two DTS:X
         // renders into. tvOS sends it to the receiver as 12 or 16 channels of PCM inside Dolby MAT, so
@@ -671,7 +672,7 @@ final class AetherPlayer {
         // Only with the page's Audio channels on Automatic, the one setting the page shows the switch
         // under: 7.1 is a limit too, and plays their 7.1; Stereo and 5.1 shape the sound, which the
         // engine would put ahead of the render anyway.
-        if settings.objectAudio && settings.audioChannels == "auto" {
+        if settings.objectAudio && settings.audioChannels == "auto" && !settings.encodesSurround {
             options.objectAudioRendering = .render(settings.objectAudioLayout)
         }
         // The page's (Experimental) Bitstream passthrough switch (patches/web/0165), off by default. With Object audio

@@ -124,6 +124,10 @@ struct PlayerSettings: Equatable {
     var dolbyVision = true
     /// `auto`, `stereo`, `5.1` or `7.1`.
     var audioChannels = "auto"
+    /// The page's Turn other surround sound into Dolby Digital, off by default, for a receiver on an optical or
+    /// ARC link: what can't be copied is encoded as Dolby Digital Plus 5.1 rather than sent as PCM, which such
+    /// a link takes only in stereo. Object audio's render is PCM too, so it gives way (`AetherPlayer.options`).
+    var encodesSurround = false
     /// The formats the receiver takes, in mpv's `audio-spdif` names: `ac3`, `eac3`, `dts`, `dts-hd`, `truehd`.
     var passthrough: [String] = []
     /// The page's Automatic: whatever the output takes, which on an Apple TV is decided by tvOS.
@@ -264,6 +268,7 @@ enum PlayerProtocol {
         settings.hardwareDecoding = message.flag("hardwareDecoding") != false
         settings.dolbyVision = message.flag("dolbyVision") != false
         settings.audioChannels = message.text("audioChannels") ?? "auto"
+        settings.encodesSurround = message.flag("ac3Encode") == true
         settings.passthroughAuto = message.flag("passthroughAuto") == true
         if !settings.passthroughAuto {
             settings.passthrough = (message["passthrough"] as? [Any])?

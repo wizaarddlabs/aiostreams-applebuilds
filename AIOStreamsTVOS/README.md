@@ -109,7 +109,11 @@ PCM and never Atmos.
 - **TrueHD, DTS and DTS-HD** can't leave an Apple TV as a bitstream, so they're decoded to
   lossless multichannel PCM (up to 7.1), as Infuse plays them, whatever the passthrough setting.
   TrueHD Atmos and DTS:X play as their 7.1, without the objects and heights. A receiver takes PCM
-  over HDMI or eARC; a soundbar behind a TV's plain ARC gets stereo.
+  over HDMI or eARC; a soundbar behind a TV's plain ARC, or on optical, gets stereo, unless Settings →
+  Audio → Output → **Turn other surround sound into Dolby Digital** is on (off by default, from the next
+  video): then it gets Dolby Digital Plus 5.1, lossy, with 7.1 folded into 5.1
+  (`LoadOptions.audioBridgeMode`). Object audio is PCM too, so it's greyed out and left out meanwhile
+  (`patches/web/0196-tvos-dolby-digital-leaves-object-audio-out.patch`).
 - **Object audio** (Settings → Audio → Output on the page, tvOS only, off by default, from the
   next video; `patches/web/0012-tvos-object-audio-switch.patch`): the engine renders TrueHD Atmos
   objects and DTS:X heights into the Speakers layout under the switch, 7.1.4 (the default) or
