@@ -1310,10 +1310,10 @@ final class PlayerChannel {
     }
 
     /**
-     * The subtitle a video starts with, by the page's subtitle mode, which the page then only refines: `default` the
-     * first of the user's languages, else the file's default track, else a forced one; `always` any track rather than
-     * none; `smart` only a forced one where the audio is in one of the user's languages already; `forced` only a
-     * forced one. Forced is the page's reading of a track (`isForcedLike`), taken in the audio's language, else in one
+     * The subtitle a video starts with, by the page's subtitle mode and its rules (`chooseTracks`), as tracks listed
+     * after the load are the app's to pick from alone: `default` only a default or forced track, one in the user's
+     * languages first; `always` the first of the user's languages, or any track where they name none; `smart` only a
+     * forced one where the audio is in one of the user's languages already; `forced` only a forced one. Forced is the page's reading of a track (`isForcedLike`), taken in the audio's language, else in one
      * of the user's, else with no language, never in another, which would subtitle a film's foreign lines in a
      * language not chosen. As on the Apple TV.
      */
@@ -1335,7 +1335,9 @@ final class PlayerChannel {
         func speaks(_ language: String?) -> (TrackInfo) -> Bool {
             { track in language != nil && track.language.map(Self.languageKey) == language }
         }
-        let preferred = wanted.lazy.compactMap { tracks.filter(speaks($0)).min { rank($0) < rank($1) } }.first
+        func inLanguages(_ pool: [TrackInfo]) -> TrackInfo? {
+            wanted.lazy.compactMap { pool.filter(speaks($0)).min { rank($0) < rank($1) } }.first
+        }
         let forcedOnes = tracks.filter(Self.isForcedLike)
         let forced = forcedOnes.first(where: speaks(audio))
             ?? wanted.lazy.compactMap { forcedOnes.first(where: speaks($0)) }.first
@@ -1344,9 +1346,11 @@ final class PlayerChannel {
         switch message["subtitleMode"] as? String ?? "default" {
         case "none": pick = nil
         case "forced": pick = forced
-        case "always": pick = preferred ?? tracks.first { $0.isDefault } ?? tracks.first
-        case "smart": pick = audio.map { wanted.contains($0) } == true ? forced : preferred ?? forced
-        default: pick = preferred ?? tracks.first { $0.isDefault && !Self.isForcedLike($0) } ?? forced
+        case "always": pick = wanted.isEmpty ? tracks.first { $0.isDefault } ?? tracks.first : inLanguages(tracks)
+        case "smart": pick = audio.map { wanted.contains($0) } == true ? forced : inLanguages(tracks) ?? forced
+        default:
+            pick = inLanguages(tracks.filter { $0.isDefault || Self.isForcedLike($0) })
+                ?? tracks.first { $0.isDefault && !Self.isForcedLike($0) } ?? forced
         }
         ownSubtitle = pick?.id
         if let pick {
@@ -1923,6 +1927,9 @@ final class PlayerChannel {
                 self.applySkipLandings()
                 if !reopen || !self.pageHeardLoaded {
                     self.pageHeardLoaded = true
+                    // The page chooses from the tracks as it hears this. A change in them waits 50 ms to be sent: with
+                    // none yet, it would turn off the subtitle just picked.
+                    if !reopen { self.sendTracks() }
                     self.event("loaded")
                 }
                 self.reopenedFrom = nil
