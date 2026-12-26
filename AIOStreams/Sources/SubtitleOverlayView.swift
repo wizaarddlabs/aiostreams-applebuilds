@@ -81,7 +81,7 @@ final class SubtitleOverlayView: UIView {
     private var dimming: CGFloat { hdrVideo ? CGFloat(look.hdrBrightness / 100) : 1 }
 
     /// Seconds the subtitles show later than the file says.
-    var delay: Double = 0 { didSet { if delay != oldValue { timeMoved(); tellClock() } } }
+    var delay: Double = 0 { didSet { if delay != oldValue { timeMoved(); tellClock(exactly: true) } } }
     /// Off while the page's mini player or a menu covers the picture.
     var shown = true { didSet { isHidden = !shown; updateLink() } }
     var videoSize: CGSize = .zero { didSet { if videoSize != oldValue { setNeedsDisplay(); renderASS() } } }
@@ -182,9 +182,9 @@ final class SubtitleOverlayView: UIView {
     }
 
     /// The page runs on from it by itself.
-    private func tellClock() {
+    private func tellClock(exactly: Bool = false) {
         catchUp()
-        page.setClock(time - delay, rate: runRate)
+        page.setClock(time - delay, rate: runRate, exactly: exactly)
     }
 
     private func timeMoved() {

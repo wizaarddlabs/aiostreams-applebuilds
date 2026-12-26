@@ -30,7 +30,7 @@ final class SubtitleOverlay: UIView {
 
     /// Seconds; positive shows them later, as mpv's `sub-delay`.
     var delay: Double = 0 {
-        didSet { if delay != oldValue { refresh(); tellClock() } }
+        didSet { if delay != oldValue { refresh(); tellClock(exactly: true) } }
     }
 
     /**
@@ -167,9 +167,9 @@ final class SubtitleOverlay: UIView {
     }
 
     /// The page runs on from it by itself.
-    private func tellClock() {
+    private func tellClock(exactly: Bool = false) {
         catchUp()
-        page.setClock(time - delay, rate: runRate)
+        page.setClock(time - delay, rate: runRate, exactly: exactly)
     }
 
     /// Runs while the video plays and something is drawn here: libass's track, or cues to show and remove.

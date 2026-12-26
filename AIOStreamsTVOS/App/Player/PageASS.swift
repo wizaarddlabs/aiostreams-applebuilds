@@ -105,6 +105,7 @@ final class PageASS {
         isOpen = false
         place = nil
         clock = nil
+        lag = nil
         said.removeAll()
         orders.removeAll()
         nextOrder = Self.firstOrder
@@ -160,16 +161,32 @@ final class PageASS {
     /// from what it was told, so it's told again only for a reading ahead of that, or too far behind to be a late one.
     private static let ahead = 0.02
     private static let behind = 0.08
+    /// The least any reading has been behind since `since`. A late reading is late by chance, so over `settling` one
+    /// comes nearly on time: where even that one is behind, as after a video that took a moment to start, the page is
+    /// that far early.
+    private var lag: (least: Double, since: CFTimeInterval)?
+    private static let settling = 1.0
 
-    /// The subtitles' own time, their delay taken off, and the video's rate: 0 while it doesn't play.
-    func setClock(_ seconds: Double, rate: Double) {
+    /// The subtitles' own time, their delay taken off, and the video's rate: 0 while it doesn't play. `exactly` for a
+    /// change of the user's, however small.
+    func setClock(_ seconds: Double, rate: Double, exactly: Bool = false) {
         guard isOpen, seconds.isFinite, rate.isFinite else { return }
         let now = CACurrentMediaTime()
-        if let clock, clock.rate == rate {
-            let off = seconds - (clock.seconds + (now - clock.at) * clock.rate)
+        var seconds = seconds
+        if !exactly, let clock, clock.rate == rate {
+            let page = clock.seconds + (now - clock.at) * clock.rate
+            let off = seconds - page
             let behind = rate > 0 ? Self.behind : 0.001, ahead = rate > 0 ? Self.ahead : 0.001
-            if -behind < off && off < ahead { return }
+            if -behind < off && off < ahead {
+                let least = min(lag?.least ?? .infinity, -off), since = lag?.since ?? now
+                lag = (least, since)
+                guard rate > 0, now - since >= Self.settling else { return }
+                lag = nil
+                guard least > Self.ahead else { return }
+                seconds = page - least
+            }
         }
+        lag = nil
         clock = (seconds, rate, now)
         send?([
             "type": "player-ass-clock", "positionMs": seconds * 1000, "rate": rate,
