@@ -5,7 +5,10 @@ import Foundation
  * YouTube's own apps ask, so the player can play it. Follows AIOStreams' desktop
  * `core/src/youtube.rs` and Android `YouTube.kt`: the same clients, in the
  * same order. The links only play from the address that asked, so the app
- * resolves them itself rather than the page.
+ * resolves them itself rather than the page. The iPhone app's was ported from the
+ * 9pbpsvr6f9-alt/aiostreams-ios fork.
+ *
+ * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 enum YouTube {
     /// A trailer's stream, and the language its default audio track is in, where YouTube says so (`en-US.4` gives
@@ -65,13 +68,27 @@ enum YouTube {
         return URLSession(configuration: config)
     }()
 
+    /// Into the app's log, for its problem report: on the Apple TV its trailer log, as these lookups are for trailers.
+    private static func note(_ line: String) {
+        #if os(tvOS)
+        EngineLogBook.note("[youtube] \(line)")
+        #else
+        AppLog.info("youtube", line)
+        #endif
+    }
+
+    private struct Failure: LocalizedError {
+        let errorDescription: String?
+        init(_ message: String) { errorDescription = message }
+    }
+
     /// The stream, or nil where no client gets one; answers on the main thread.
     static func resolve(_ videoId: String, done: @escaping (Stream?) -> Void) {
         let valid = videoId.count == 11 && videoId.unicodeScalars.allSatisfy {
             CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "_" || $0 == "-"
         }
         guard valid else {
-            EngineLogBook.note("[youtube] \(videoId.prefix(40)): not a YouTube video ID")
+            note("\(videoId.prefix(40)): not a YouTube video ID")
             return done(nil)
         }
         Task.detached {
@@ -80,25 +97,24 @@ enum YouTube {
             let started = Date()
             let deadline = started.addingTimeInterval(budget)
             var stream: Stream?
-            // Into the report's trailer log, as these lookups are for trailers.
             func took() -> String { String(format: "%.1f s", Date().timeIntervalSince(started)) }
             for client in clients {
                 guard deadline.timeIntervalSinceNow > 1 else {
-                    EngineLogBook.note("[youtube] \(videoId) \(client.name): not tried, out of time")
+                    note("\(videoId) \(client.name): not tried, out of time")
                     break
                 }
                 do {
                     stream = try await ask(client, videoId, until: deadline)
-                    if stream == nil { EngineLogBook.note("[youtube] \(videoId) \(client.name): no stream, at \(took())") }
+                    if stream == nil { note("\(videoId) \(client.name): no stream, at \(took())") }
                 } catch {
-                    EngineLogBook.note("[youtube] \(videoId) \(client.name): \(error.localizedDescription), at \(took())")
+                    note("\(videoId) \(client.name): \(error.localizedDescription), at \(took())")
                 }
                 if stream != nil {
-                    EngineLogBook.note("[youtube] \(videoId) \(client.name): found a stream in \(took())")
+                    note("\(videoId) \(client.name): found a stream in \(took())")
                     break
                 }
             }
-            if stream == nil { EngineLogBook.note("[youtube] \(videoId): no client found a stream, after \(took())") }
+            if stream == nil { note("\(videoId): no client found a stream, after \(took())") }
             let found = stream
             await MainActor.run { done(found) }
         }
@@ -162,15 +178,11 @@ enum YouTube {
         if let visitor { request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw ProtocolError("HTTP \(http.statusCode)")
+            throw Failure("HTTP \(http.statusCode)")
         }
         guard let answer = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ProtocolError("not a JSON object")
+            throw Failure("not a JSON object")
         }
         return answer
     }
-}
-
-extension ProtocolError: LocalizedError {
-    var errorDescription: String? { message }
 }

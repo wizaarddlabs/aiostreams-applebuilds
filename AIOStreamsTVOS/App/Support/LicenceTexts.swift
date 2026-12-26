@@ -1,6 +1,6 @@
 // The licence files of the libraries whose licence asks for their copyright notice and its own text in every
 // copy, word for word, for the page's Licences list (the app's `licenses`). Copied from each repository; copy
-// again if one changes. The same file is in both apps (AIOStreams/Sources, AIOStreamsTVOS/App/Support).
+// again if one changes. Built into both apps from here (the iPhone and iPad app's project.yml lists it).
 
 enum LicenceText {
     /// https://github.com/quietvoid/dovi_tool/blob/main/LICENSE

@@ -47,7 +47,7 @@ final class PlayerChannel {
     private var lastLoad: [String: Any]?
     /// A catch-up archive read straight through, and how far into the programme the session
     /// playing it starts: the page's positions are the programme's, the engine's from that start.
-    private var archive: CatchUpArchive?
+    private var archive: Timeshift?
     private var archiveOffset: Double = 0
     /// Seek bar pictures past what the session holds, from a reader of their own on the same
     /// source, as the official apps make theirs over a second connection. Not for live or a
@@ -882,7 +882,7 @@ final class PlayerChannel {
         recoveryWait = nil
         retryOnReturn = nil
         let offset = archive.offset(for: seconds)
-        message["url"] = archive.address(from: offset)
+        message["url"] = archive.address(fromSeconds: offset)
         message["archiveOffsetS"] = offset
         message["sequential"] = true
         message["startMs"] = 0
@@ -1295,7 +1295,7 @@ final class PlayerChannel {
         }
         if !title.isEmpty { json["title"] = title }
         // No language rather than ISO 639's codes for none: the page takes two "und" tracks for the same language.
-        if !Self.hasNoLanguage(track) { json["language"] = track.language }
+        if !SubtitleChoice.hasNoLanguage(track) { json["language"] = track.language }
         if !track.codec.isEmpty { json["codec"] = Self.pageCodec(track.codec) }
         if let url = added?.url { json["url"] = url }
         return json
@@ -1322,58 +1322,17 @@ final class PlayerChannel {
         }
     }
 
-    /// The track names no language, by none given or a code or word for none, as the page reads it.
-    private static func hasNoLanguage(_ track: TrackInfo) -> Bool {
-        guard let language = track.language?.trimmingCharacters(in: .whitespaces).lowercased(), !language.isEmpty
-        else { return true }
-        return ["und", "zxx", "mis", "mul", "unknown", "undetermined"].contains(language)
-    }
-
     /**
-     * The subtitle a video starts with, by the page's subtitle mode and its rules (`chooseTracks`), as tracks listed
-     * after the load are the app's to pick from alone: `default` only a default or forced track, one in the user's
-     * languages first; `always` the first of the user's languages, or any track where they name none; `smart` only a
-     * forced one where the audio is in one of the user's languages already; `forced` only a forced one. Forced is the
-     * page's reading of a track (`isForcedLike`), taken in the audio's language, else in one of the user's, else with
-     * no language, never in another, which would subtitle a film's foreign lines in a language not chosen. Where
-     * `default` finds none, one AVPlayer picked by the system's caption settings stays. As on the Apple TV.
+     * The subtitle a video starts with (`SubtitleChoice`). Where `default` finds none on a stream AVPlayer reads
+     * itself, one it picked by the system's caption settings stays. As on the Apple TV.
      */
     private func pickSubtitle() {
         guard let message = lastLoad else { return }
         lastPickedOver = (engine.subtitleTracks.count, engine.activeSubtitleTrackIndex)
-        let tracks = engine.subtitleTracks.filter { !$0.isExternal }
-        let audio = engine.audioTracks.first { $0.id == engine.activeAudioTrackIndex }
-            .flatMap { Self.hasNoLanguage($0) ? nil : $0.language.map(Self.languageKey) }
-        let wanted = JSON.strings(message["subtitleLanguages"]).map(Self.languageKey)
-        // The user's types, best first, as the page ranks them.
-        let types = JSON.strings(message["subtitleTypes"])
-        let order = types.isEmpty ? ["normal", "sdh", "forced", "signs"] : types
-        func rank(_ track: TrackInfo) -> Int {
-            if track.isCommentary || Self.says(track, "commentary") { return order.count + 2 }
-            if Self.isForcedLike(track) { return order.count + 1 }
-            return order.firstIndex(of: Self.subtitleType(track)) ?? order.count
-        }
-        func speaks(_ language: String?) -> (TrackInfo) -> Bool {
-            { track in language != nil && track.language.map(Self.languageKey) == language }
-        }
-        func inLanguages(_ pool: [TrackInfo]) -> TrackInfo? {
-            wanted.lazy.compactMap { pool.filter(speaks($0)).min { rank($0) < rank($1) } }.first
-        }
-        let forcedOnes = tracks.filter(Self.isForcedLike)
-        let forced = forcedOnes.first(where: speaks(audio))
-            ?? wanted.lazy.compactMap { forcedOnes.first(where: speaks($0)) }.first
-            ?? forcedOnes.first(where: Self.hasNoLanguage)
-        let pick: TrackInfo?
-        let mode = message["subtitleMode"] as? String ?? "default"
-        switch mode {
-        case "none": pick = nil
-        case "forced": pick = forced
-        case "always": pick = wanted.isEmpty ? tracks.first { $0.isDefault } ?? tracks.first : inLanguages(tracks)
-        case "smart": pick = audio.map { wanted.contains($0) } == true ? forced : inLanguages(tracks) ?? forced
-        default:
-            pick = inLanguages(tracks.filter { $0.isDefault || Self.isForcedLike($0) })
-                ?? tracks.first { $0.isDefault && !Self.isForcedLike($0) } ?? forced
-        }
+        let mode = (message["subtitleMode"] as? String).flatMap(SubtitleMode.init(rawValue:)) ?? .default
+        let pick = SubtitleChoice.pick(
+            from: engine.subtitleTracks, audio: engine.audioTracks.first { $0.id == engine.activeAudioTrackIndex },
+            mode: mode, languages: JSON.strings(message["subtitleLanguages"]), types: JSON.strings(message["subtitleTypes"]))
         ownSubtitle = pick?.id
         if let pick {
             guard engine.activeSubtitleTrackIndex != pick.id else { return }
@@ -1383,7 +1342,7 @@ final class PlayerChannel {
             // AVPlayer's own pick, by the system's caption settings: it stays in `default`, and for a trailer, whose
             // captions often name no language, which the mode goes by, unless subtitles are set to None.
             let stays = engine.videoRoute == .remoteBypass
-                && (mode == "default" || mode != "none" && JSON.flag(message["trailer"]) == true)
+                && (mode == .default || mode != .none && JSON.flag(message["trailer"]) == true)
             if !stays { engine.clearSubtitle() }
         }
     }
@@ -1396,37 +1355,6 @@ final class PlayerChannel {
         if let last = lastPickedOver, last.tracks == engine.subtitleTracks.count,
            last.active == engine.activeSubtitleTrackIndex { return }
         pickSubtitle()
-    }
-
-    /// A track the page counts as forced: flagged so, or titled forced, or signs or songs, which files often leave
-    /// unflagged; never a commentary.
-    private static func isForcedLike(_ track: TrackInfo) -> Bool {
-        !says(track, "commentary") && (track.isForced || says(track, "forced") || says(track, "signs?|songs?"))
-    }
-
-    private static func says(_ track: TrackInfo, _ words: String) -> Bool {
-        track.name.range(of: "\\b(\(words))\\b", options: [.regularExpression, .caseInsensitive]) != nil
-    }
-
-    /// A track's type as the web app tells them apart: forced, SDH (for the hard of hearing),
-    /// signs and songs, or normal.
-    static func subtitleType(_ track: TrackInfo) -> String {
-        let name = track.name.lowercased()
-        if track.isForced { return "forced" }
-        if track.isHearingImpaired || name.contains("sdh") || name.contains("hearing") || name.contains("cc") { return "sdh" }
-        if name.contains("sign") || name.contains("song") { return "signs" }
-        return "normal"
-    }
-
-    /// A language tag or code as one key, so "en", "eng" and "en-US" match, as do the
-    /// bibliographic codes Jellyfin keeps ("ger") and the terminology ones ("deu").
-    static func languageKey(_ tag: String) -> String {
-        let base = tag.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
-        let bibliographic = ["ger": "de", "fre": "fr", "chi": "zh", "dut": "nl", "cze": "cs", "gre": "el", "per": "fa",
-                             "rum": "ro", "slo": "sk", "alb": "sq", "arm": "hy", "baq": "eu", "bur": "my", "geo": "ka",
-                             "ice": "is", "mac": "mk", "mao": "mi", "may": "ms", "tib": "bo", "wel": "cy"]
-        if let code = bibliographic[base] { return code }
-        return Locale.Language(identifier: base).languageCode?.identifier(.alpha2) ?? base
     }
 
     private func sendTracks() {
@@ -1713,16 +1641,16 @@ final class PlayerChannel {
         } else {
             // Known by its address alone, as on the Apple TV: what's done for it as a catch-up waits for it to be
             // read straight through (`readsStraight`), which the page, a reload or the engine itself can decide.
-            archive = options.isLive ? nil : CatchUpArchive(text, length: length)
+            archive = options.isLive ? nil : Timeshift(text, length: length)
             archiveOffset = 0
             if sequential || archive != nil {
-                AppLog.info("player", "catch-up address \(CatchUpArchive.describe(text)): \(archive == nil ? "not seekable" : "seekable by minute")")
+                AppLog.info("player", "catch-up address \(Timeshift.describe(text)): \(archive == nil ? "not seekable" : "seekable by minute")")
             }
             // Read straight through, a place to start from is reached by asking for the archive from that minute.
             if let archive, sequential, startMs > 0 {
                 archiveOffset = archive.offset(for: startMs / 1000)
-                if archiveOffset > 0, let shifted = Self.playable(archive.address(from: archiveOffset)) {
-                    text = archive.address(from: archiveOffset)
+                if archiveOffset > 0, let shifted = Self.playable(archive.address(fromSeconds: archiveOffset)) {
+                    text = archive.address(fromSeconds: archiveOffset)
                     url = shifted
                 } else {
                     archiveOffset = 0

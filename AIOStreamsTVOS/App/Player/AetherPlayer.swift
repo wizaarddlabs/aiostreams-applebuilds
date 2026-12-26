@@ -2088,22 +2088,8 @@ final class AetherPlayer {
     // MARK: Subtitle choice
 
     /**
-     * The page's subtitle mode, by its own rules (`chooseTracks`), as tracks
-     * listed after the load are the app's to pick from alone: `default` only a
-     * default or forced track, one in a preferred language first; `always` the
-     * first preferred language, or any track where the user names none; `smart`
-     * only forced ones when the audio is already in a preferred language;
-     * `forced` only a forced one; `none` none. Where `default` finds none on a
-     * stream AVPlayer reads itself, one it picked by the system's caption
-     * settings stays.
-     *
-     * "Forced" is the page's reading of a track (`subtitleType` in its
-     * `lib/subtitles/tracks.ts`): the file's flag, or a title that says forced
-     * or signs and songs, which anime releases often leave unflagged
-     * (`isForcedLike`). A forced track is taken in the audio's language, else in
-     * a preferred subtitle language (a Signs & Songs track in English over
-     * Japanese audio is that), else with no language; never one in another
-     * language, which would subtitle the film's foreign lines in a language not chosen.
+     * The subtitle a video starts with (`SubtitleChoice`). Where `default` finds none on a stream AVPlayer reads
+     * itself, one it picked by the system's caption settings stays.
      */
     private func pickSubtitle(_ request: LoadRequest) {
         lastPickedOver = (engine.subtitleTracks.count, engine.activeSubtitleTrackIndex)
@@ -2116,51 +2102,12 @@ final class AetherPlayer {
             engine.clearSubtitle()
             return
         }
-        let tracks = engine.subtitleTracks.filter { !$0.isExternal }
-        let audioLanguage = engine.audioTracks.first { $0.id == engine.activeAudioTrackIndex }?.language
-        let wanted = request.subtitleLanguages
-        func speaks(_ track: TrackInfo, _ code: String?) -> Bool {
-            guard let code, let language = track.language else { return false }
-            return Self.sameLanguage(language, code)
-        }
-        func preferred(among tracks: [TrackInfo]) -> TrackInfo? {
-            for code in wanted {
-                if let track = tracks.first(where: { speaks($0, code) && !Self.isForcedLike($0) }) ?? tracks.first(where: { speaks($0, code) }) {
-                    return track
-                }
-            }
-            return nil
-        }
-        func forcedPick() -> TrackInfo? {
-            let candidates = tracks.filter(Self.isForcedLike)
-            if let track = candidates.first(where: { speaks($0, audioLanguage) }) { return track }
-            for code in wanted {
-                if let track = candidates.first(where: { speaks($0, code) }) { return track }
-            }
-            // No language as the page reads it: none given, or und, mul and zxx, which the engine passes
-            // through unchanged (it only fills in a disc's), and the track list leaves out (`noLanguages`).
-            return candidates.first(where: { Self.hasNoLanguage($0) })
-        }
-        let forced = forcedPick()
-        var pick: TrackInfo?
-        switch request.subtitleMode {
-        case .none:
-            pick = nil
-        case .forced:
-            // As mpv's `subs-fallback-forced`, with the page's reading of what is forced and its subtitle
-            // languages too, for a Signs & Songs track over audio that isn't in them.
-            pick = forced
-        case .always:
-            pick = wanted.isEmpty ? tracks.first { $0.isDefault } ?? tracks.first : preferred(among: tracks)
-        case .smart:
-            let audioWanted = wanted.contains { code in audioLanguage.map { Self.sameLanguage($0, code) } ?? false }
-            pick = audioWanted ? forced : preferred(among: tracks) ?? forced
-        case .default:
-            pick = preferred(among: tracks.filter { $0.isDefault || Self.isForcedLike($0) })
-                ?? tracks.first { $0.isDefault && !Self.isForcedLike($0) } ?? forced
-        }
+        let pick = SubtitleChoice.pick(
+            from: engine.subtitleTracks, audio: engine.audioTracks.first { $0.id == engine.activeAudioTrackIndex },
+            mode: request.subtitleMode, languages: request.subtitleLanguages)
         if request.isTrailer {
-            let listed = tracks.map { "\($0.id) \($0.language ?? "no language")\(Self.isForcedLike($0) ? " forced" : "")\($0.isDefault ? " default" : "")" }
+            let wanted = request.subtitleLanguages
+            let listed = engine.subtitleTracks.filter { !$0.isExternal }.map { "\($0.id) \($0.language ?? "no language")\(SubtitleChoice.isForced($0) ? " forced" : "")\($0.isDefault ? " default" : "")" }
             EngineLogBook.note("[player] trailer subtitles on the whole screen: mode \(request.subtitleMode.rawValue), "
                 + "wanted \(wanted.isEmpty ? "none" : wanted.joined(separator: ",")), tracks [\(listed.joined(separator: "; "))], "
                 + "active \(engine.activeSubtitleTrackIndex.map(String.init) ?? "none"), picked \(pick.map { String($0.id) } ?? "none")")
@@ -2262,61 +2209,6 @@ final class AetherPlayer {
     private func attachCaptions() {
         captions.attach(to: readsCaptions ? engine.currentAVPlayerItem : nil)
     }
-
-    /**
-     * A subtitle track the page counts as forced (`forcedOnly` over its `subtitleType`): flagged forced, or
-     * its title says forced, or signs or songs (`Signs & Songs`), which files often flag neither. A track
-     * titled commentary never is. The page's own correction can't make up for a track the app leaves off:
-     * it only refines one the app has already turned on.
-     */
-    static func isForcedLike(_ track: TrackInfo) -> Bool {
-        let title = track.name.lowercased()
-        func says(_ pattern: String) -> Bool { title.range(of: pattern, options: .regularExpression) != nil }
-        if says(#"\bcommentary\b"#) { return false }
-        return track.isForced || says(#"\b(signs?|songs?)\b"#) || says(#"\bforced\b"#)
-    }
-
-    /// `en` and `eng`, or `pt` and `pt-BR`, as mpv matches them.
-    static func sameLanguage(_ a: String, _ b: String) -> Bool {
-        let a = a.lowercased(), b = b.lowercased()
-        if a == b { return true }
-        // `pt-BR` and `pt_BR` (the underscore is how Android and some muxers write it).
-        let isSeparator: (Character) -> Bool = { $0 == "-" || $0 == "_" }
-        let baseA = a.split(whereSeparator: isSeparator).first.map(String.init) ?? a
-        let baseB = b.split(whereSeparator: isSeparator).first.map(String.init) ?? b
-        if baseA == baseB { return true }
-        let short = baseA.count < baseB.count ? baseA : baseB
-        let long = baseA.count < baseB.count ? baseB : baseA
-        return short.count == 2 && long.count == 3 && (Self.twoToThree[short] ?? []).contains(long)
-    }
-
-    /**
-     * The ISO 639-1 codes and their ISO 639-2 forms (both the bibliographic and the terminological where
-     * they differ), written out rather than matched by prefix: a prefix rule would join `ar` with `arm`
-     * (Armenian), `ta` with `tat` (Tatar) and `ka` with `kan` (Kannada). A language missing here matches
-     * only itself and its own two- or three-letter form with the same letters. Keys are unique, as a
-     * dictionary literal with a repeated key stops the app.
-     */
-    private static let twoToThree: [String: Set<String>] = [
-        "af": ["afr"], "am": ["amh"], "az": ["aze"], "be": ["bel"], "bs": ["bos"], "eo": ["epo"],
-        "gd": ["gla"], "gu": ["guj"], "jv": ["jav"], "kk": ["kaz"], "km": ["khm"], "kn": ["kan"],
-        "ku": ["kur"], "ky": ["kir"], "la": ["lat"], "lb": ["ltz"], "lo": ["lao"], "mg": ["mlg"],
-        "mi": ["mao", "mri"], "ml": ["mal"], "mn": ["mon"], "mr": ["mar"], "mt": ["mlt"], "my": ["bur", "mya"],
-        "nb": ["nob"], "ne": ["nep"], "nn": ["nno"], "pa": ["pan"], "ps": ["pus"], "sd": ["snd"],
-        "si": ["sin"], "so": ["som"], "sw": ["swa"], "tg": ["tgk"], "tk": ["tuk"], "uz": ["uzb"],
-        "yi": ["yid"], "yo": ["yor"], "zu": ["zul"],
-        "en": ["eng"], "es": ["spa"], "fr": ["fre", "fra"], "de": ["ger", "deu"], "it": ["ita"],
-        "pt": ["por"], "nl": ["dut", "nld"], "sv": ["swe"], "no": ["nor", "nob", "nno"], "da": ["dan"],
-        "fi": ["fin"], "pl": ["pol"], "cs": ["cze", "ces"], "sk": ["slo", "slk"], "hu": ["hun"],
-        "ro": ["rum", "ron"], "el": ["gre", "ell"], "tr": ["tur"], "ru": ["rus"], "uk": ["ukr"],
-        "ja": ["jpn"], "ko": ["kor"], "zh": ["chi", "zho"], "ar": ["ara"], "he": ["heb"], "hi": ["hin"],
-        "th": ["tha"], "vi": ["vie"], "id": ["ind"], "ms": ["may", "msa"], "fa": ["per", "fas"],
-        "bg": ["bul"], "hr": ["hrv"], "sr": ["srp"], "sl": ["slv"], "et": ["est"], "lv": ["lav"],
-        "lt": ["lit"], "is": ["ice", "isl"], "ca": ["cat"], "eu": ["baq", "eus"], "gl": ["glg"],
-        "cy": ["wel", "cym"], "ga": ["gle"], "sq": ["alb", "sqi"], "mk": ["mac", "mkd"], "hy": ["arm", "hye"],
-        // Filipino and Tagalog are one language for a subtitle's purposes, as players treat them.
-        "ka": ["geo", "kat"], "ta": ["tam"], "te": ["tel"], "bn": ["ben"], "ur": ["urd"], "tl": ["tgl", "fil"],
-    ]
 
     // MARK: Reports
 
@@ -3039,8 +2931,7 @@ final class AetherPlayer {
         if !title.isEmpty { entry["title"] = title }
         // No language rather than ISO 639's "none" codes, as the Android app leaves them out: the page takes two
         // "und" tracks for the same language, and one without a language for no language.
-        if let language = track.language, !language.isEmpty,
-           !Self.noLanguages.contains(language.lowercased()) { entry["language"] = language }
+        if !SubtitleChoice.hasNoLanguage(track) { entry["language"] = track.language }
         if !track.codec.isEmpty { entry["codec"] = Self.pageCodec(track.codec) }
         if type == "subtitle", let added = addedTracks.first(where: { $0.engineID == track.id }) {
             entry["id"] = String(added.pageID)
@@ -3077,18 +2968,6 @@ final class AetherPlayer {
     /// A picture subtitle, by the engine's decoder name or FFmpeg's descriptor name.
     static func isPictureCodec(_ codec: String) -> Bool {
         ["pgssub", "dvdsub", "dvbsub", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle"].contains(codec.lowercased())
-    }
-
-    /// ISO 639 codes for no language: undetermined, no linguistic content, uncoded, multiple; and the
-    /// words `unknown` and `undetermined`, which the page also takes for none and some muxers write out.
-    private static let noLanguages: Set<String> = ["und", "zxx", "mis", "mul", "unknown", "undetermined"]
-
-    /// The track names no language, by none given or one of `noLanguages`.
-    private static func hasNoLanguage(_ track: TrackInfo) -> Bool {
-        guard let language = track.language?.trimmingCharacters(in: .whitespaces).lowercased(), !language.isEmpty else {
-            return true
-        }
-        return noLanguages.contains(language)
     }
 
     private func reportChapters() {
