@@ -76,6 +76,9 @@ targets:
         UIUserInterfaceStyle: Dark
         # Playback keeps going with the screen off or the app in the background. `processing` is for iOS's
         # download progress card (DownloadStatus.swift), a continued processing task.
+        # Finished downloads, in the Files app under On My iPhone and in Finder: Documents holds nothing else.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UIBackgroundModes:
           - audio
           - processing

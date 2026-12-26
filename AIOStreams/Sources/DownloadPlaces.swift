@@ -46,6 +46,65 @@ enum DownloadPlaces {
         file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + ".part")
     }
 
+    /// Makes the folder `file` goes in. The one at the top is kept out of backups, as episodes can be many
+    /// gigabytes; on the downloads folder itself, which is the app's Documents, that wouldn't hold.
+    static func makeFolder(for file: URL, in folder: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        keepOutOfBackups(file, in: folder)
+    }
+
+    static func keepOutOfBackups(_ file: URL, in folder: URL) {
+        let root = folder.standardizedFileURL.pathComponents, parts = file.standardizedFileURL.pathComponents
+        guard parts.count > root.count + 1 else { return }
+        var top = folder.appendingPathComponent(parts[root.count], isDirectory: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? top.setResourceValues(values)
+    }
+
+    /**
+     * Moves everything in `old` to the same place in `folder`, a file at a time, and says how many moved and
+     * how many are left. Both are on one volume, so a file moves whole and at once: one stopped halfway leaves
+     * each file in one folder or the other, and the next launch goes on. A file already at the new place is
+     * never written over; the old one goes only if they're the same size.
+     */
+    static func move(from old: URL, to folder: URL) -> (moved: Int, left: Int) {
+        let files = FileManager.default
+        guard let paths = try? files.subpathsOfDirectory(atPath: old.path) else { return (0, 0) }
+        var moved = 0, left = 0, folders: [URL] = []
+        for path in paths {
+            let from = old.appendingPathComponent(path), to = folder.appendingPathComponent(path)
+            var isFolder: ObjCBool = false
+            guard files.fileExists(atPath: from.path, isDirectory: &isFolder) else { continue }
+            if isFolder.boolValue {
+                folders.append(from)
+                continue
+            }
+            do {
+                if files.fileExists(atPath: to.path) {
+                    guard let bytes = size(of: from), bytes == size(of: to) else { left += 1; continue }
+                    try files.removeItem(at: from)
+                } else {
+                    try makeFolder(for: to, in: folder)
+                    try files.moveItem(at: from, to: to)
+                }
+                moved += 1
+            } catch {
+                left += 1
+            }
+        }
+        // The deepest first; one that still holds something stays.
+        for url in folders.sorted(by: { $0.path.count > $1.path.count }) + [old]
+        where (try? files.contentsOfDirectory(atPath: url.path).isEmpty) == true {
+            try? files.removeItem(at: url)
+        }
+        return (moved, left)
+    }
+
+    static func size(of file: URL) -> Int? {
+        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.intValue
+    }
+
     /// Whether `path` (a plain path or a file URL) names a file inside `folder`.
     static func isInside(_ folder: URL, _ path: String) -> Bool {
         let plain = path.hasPrefix("file://") ? (URL(string: path)?.path ?? "") : path

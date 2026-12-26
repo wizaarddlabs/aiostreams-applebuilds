@@ -38,6 +38,10 @@ final class EngineHost {
     var moved: (_ address: String) -> Void = { _ in }
     /// Whether something plays on with the app off the screen, asked as the engine is about to stop.
     var playsAway: () -> Bool = { false }
+    /// Whether a download through it goes on with the app off the screen, under iOS's progress card.
+    var downloadsAway: () -> Bool = { false }
+    /// Hears whether downloads may go through it now (`mayHold`). At false it lets go of those that do.
+    var holding: (Bool) -> Void = { _ in }
 
     /// A stream the page has open.
     private struct Stream {
@@ -81,7 +85,12 @@ final class EngineHost {
         // Kept for every host: one that isn't running gets them as it starts.
         var kept = true
         switch type {
-        case "engine-settings": settings = json
+        case "engine-settings":
+            // It takes no other settings, a VPN's among them, while it has a file open.
+            let changes = settings != json
+            if changes, settings != nil { holding(false) }
+            settings = json
+            if changes { DispatchQueue.main.async { MainActor.assumeIsolated { self.holding(self.mayHold) } } }
         case "stream-open": if let id { streams[id] = Stream(request: json) }
         case "stream-choose": if let id { streams[id]?.choice = json }
         case "stream-stats": if let id { streams[id]?.stats = json }
@@ -110,6 +119,7 @@ final class EngineHost {
         if next {
             stopEnding()
             if !running, !streams.isEmpty { _ = start() }
+            holding(mayHold)
         } else if running, ending == nil {
             let task = UIApplication.shared.beginBackgroundTask(withName: "Keep the stream engine") { [weak self] in
                 self?.end()
@@ -118,7 +128,7 @@ final class EngineHost {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     // Started playing meanwhile, as the Picture in Picture window can.
-                    if self.playsAway() { return self.setNeeded(true) }
+                    if self.playsAway() || self.downloadsAway() { return self.setNeeded(true) }
                     // One the page waits for, as the next episode's with the screen off: for as long as iOS lets it.
                     if self.streams.values.contains(where: { $0.address == nil }) { return }
                     self.end()
@@ -126,6 +136,58 @@ final class EngineHost {
             }
             ending = (timer, task)
         }
+    }
+
+    /// Off the screen, whether it's needed goes by what plays and downloads.
+    func followAway() {
+        guard UIApplication.shared.applicationState == .background else { return }
+        setNeeded(playsAway() || downloadsAway())
+    }
+
+    /// Whether a download may go through it: not before the page has said how it's to connect, through a VPN
+    /// for one, nor in an app iOS started in the background, which it would only suspend again.
+    var mayHold: Bool {
+        Self.available && needed && settings != nil
+            && (UIApplication.shared.applicationState != .background || playsAway() || downloadsAway())
+    }
+
+    /// Opens a release's file for a download, the page's `torrent` or `usenet` as JSON, and gives the address
+    /// to read it at, once it can be. It stays open until `release`, or until the engine stops.
+    func hold(_ key: String, _ release: String) async throws -> URL {
+        #if canImport(AIOStreamsEngine)
+        guard mayHold, running || start() else { throw Failure(message: "The stream engine isn't running") }
+        let answer: String? = await withCheckedContinuation { answered in
+            // After the start and the settings, and then off that queue, as it waits for the file.
+            queue.async {
+                DispatchQueue.global(qos: .utility).async {
+                    let text = aio_engine_hold(key, release, Self.holdMs)
+                    defer { aio_engine_free(text) }
+                    answered.resume(returning: text.map { String(cString: $0) })
+                }
+            }
+        }
+        let message = answer.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any]
+        guard let url = (message?["url"] as? String).flatMap(URL.init(string:)) else {
+            throw Failure(message: message?["error"] as? String ?? "The stream engine failed")
+        }
+        return url
+        #else
+        throw Failure(message: "This build has no stream engine")
+        #endif
+    }
+
+    func release(_ key: String) {
+        #if canImport(AIOStreamsEngine)
+        queue.async { aio_engine_release(key) }
+        #endif
+    }
+
+    /// How long a torrent has to find its peers and first pieces, or a release to be read.
+    private nonisolated static let holdMs: UInt64 = 120_000
+
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 
     private func stopEnding() {
@@ -139,6 +201,7 @@ final class EngineHost {
         guard let ending else { return }
         self.ending = nil
         ending.timer.invalidate()
+        holding(false)
         running = false
         run += 1
         for id in streams.keys { streams[id]?.current = nil }

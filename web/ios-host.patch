@@ -2113,7 +2113,7 @@ index 8ec8e3c3a..7e428ac22 100644
        return tizenAppHost;
      case 'webos':
 diff --git a/packages/web/src/lib/hosts/shell/ios.ts b/packages/web/src/lib/hosts/shell/ios.ts
-index db494a560..a03d0569b 100644
+index db494a560..a31f5976c 100644
 --- a/packages/web/src/lib/hosts/shell/ios.ts
 +++ b/packages/web/src/lib/hosts/shell/ios.ts
 @@ -1,38 +1,70 @@
@@ -2207,7 +2207,7 @@ index db494a560..a03d0569b 100644
    get app() {
      return {
        id: 'ios',
-@@ -42,37 +74,49 @@ export const iosHost = appHost({
+@@ -42,37 +74,48 @@ export const iosHost = appHost({
        // eslint-disable-next-line lingui/no-unlocalized-strings -- how the server lists sign-ins
        clientName: 'AIOStreams iOS',
        version: appBridge()?.version,
@@ -2252,14 +2252,12 @@ index db494a560..a03d0569b 100644
 -  crashReports: shellCrashReports,
 -  nowPlaying: appNowPlaying,
 -  returnLinks: true,
--  downloads: { ...shellDownloads, wifiOnly: true },
++  // The app's queue, which keeps going in the background and while the page reloads. Torrents and usenet
++  // releases go through the engine inside the app, so theirs goes on only while the app runs: on screen,
++  // or under iOS's progress card. It keeps to Wi-Fi as Android's does, so it offers the switch too.
+   downloads: { ...shellDownloads, wifiOnly: true },
 -  get listen() {
 -    return appBridge()?.voice ? appListen : undefined;
-+  // The app's queue, which keeps going in the background and while the page reloads. Its
-+  // downloads run in the system's background sessions, which can't read the engine's loopback
-+  // streams, so torrents and usenet releases stream but don't download.
-+  // Its queue keeps to Wi-Fi as Android's does, so it offers the switch too.
-+  downloads: { ...shellDownloads, torrents: false, usenet: false, wifiOnly: true },
 +  // A tab of its own for the app's diagnostics, which Open shares from the system's share sheet.
 +  settings: {
 +    label: 'iOS app',

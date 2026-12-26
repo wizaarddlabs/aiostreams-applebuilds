@@ -3,6 +3,7 @@
 #define AIOSTREAMS_ENGINE_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef void (*aio_engine_emit)(void *context, const char *json);
 
@@ -20,6 +21,14 @@ bool aio_engine_stop(void);
 
 /// A page message as JSON; false when it is none of the host's.
 bool aio_engine_send(const char *json);
+
+/// Opens a release's file for a download under the app's own key, whatever the page closes, and blocks for
+/// up to `timeout_ms` until it can be read: {"url"} or {"error"}, to free with aio_engine_free. `held` is
+/// JSON with the page's "torrent" or "usenet", and "choose".
+char *aio_engine_hold(const char *key, const char *held, uint64_t timeout_ms);
+
+/// Closes that file, or stops waiting for it, which returns aio_engine_hold at once.
+void aio_engine_release(const char *key);
 
 void aio_engine_free(char *text);
 

@@ -13,6 +13,7 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 # Upstream's apps pin the same tag (packages/android/natives/rust/Cargo.toml).
 host = { git = "https://github.com/AIOStreams/engine", tag = "v1.2.12" }
+serde_json = "1"
 
 [profile.release]
 lto = true

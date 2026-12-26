@@ -9,7 +9,8 @@ import UserNotifications
  * The card is a continued processing task (`BGContinuedProcessingTask`), which iOS draws itself, so
  * there's no widget extension and no extra App ID to sign. It also keeps the app running, so the
  * background session's progress keeps reaching it and the card shows real numbers. The transfers
- * themselves stay in that session: if iOS ends the task (low on resources, or the person cancels the
+ * themselves stay in that session, but for torrents and usenet releases, which the engine inside the app
+ * fetches and which stop with it (`EngineDownload`): if iOS ends the task (low on resources, or the person cancels the
  * card), the downloads carry on and only the card goes.
  *
  * Without the task, iOS wakes the app only when a transfer ends, which is when the notification goes.
@@ -131,6 +132,10 @@ final class DownloadStatus: NSObject {
     private var taskID: String?
     /// A card is up: submitted, running or held.
     var cardShown: Bool { taskID != nil || task != nil }
+    /// The card runs, which keeps the app running with it off the screen.
+    var keepsAppRunning: Bool { task != nil && !held }
+    /// The card has gone.
+    var onEnd: (() -> Void)?
     /// The downloads the card has shown, by ID: it ends as done only if all of them finished, not when the
     /// last was paused or cancelled, which iOS would show as complete.
     private var covered: Set<String> = []
@@ -334,6 +339,7 @@ final class DownloadStatus: NSObject {
         lastMoved = nil
         lastBytes = 0
         lastUpdate = nil
+        onEnd?()
     }
 
     /**

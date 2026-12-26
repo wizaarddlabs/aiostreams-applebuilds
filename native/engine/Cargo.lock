@@ -43,6 +43,7 @@ name = "aiostreams-engine-ios"
 version = "0.1.0"
 dependencies = [
  "host",
+ "serde_json",
 ]
 
 [[package]]

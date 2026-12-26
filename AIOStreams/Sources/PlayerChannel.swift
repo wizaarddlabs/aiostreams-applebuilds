@@ -650,10 +650,7 @@ final class PlayerChannel {
     }
 
     /// Off the screen, whether the stream engine is needed goes by what plays.
-    func followAway() {
-        guard UIApplication.shared.applicationState == .background else { return }
-        EngineHost.shared.setNeeded(playsAway)
-    }
+    func followAway() { EngineHost.shared.followAway() }
 
     /// Whether the title's stream has stopped and is being opened again: it's then loaded where it was as it
     /// comes back, and until then its errors mean nothing.

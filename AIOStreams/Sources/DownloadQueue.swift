@@ -15,11 +15,38 @@ import UIKit
 final class DownloadQueue: NSObject {
     static let shared = DownloadQueue()
 
+    struct Torrent: Codable {
+        let infoHash: String
+        var fileIdx: Int?
+        var filename: String?
+        var sources: [String]?
+    }
+
+    struct Usenet: Codable {
+        let nzbUrl: String
+        let servers: [String]
+        var userAgent: String?
+        var filename: String?
+    }
+
     struct SpecFile: Codable {
+        /// Empty for a torrent's or usenet release's file.
         let url: String
+        var torrent: Torrent? = nil
+        var usenet: Usenet? = nil
+        /// Where the stream engine asks which of the release's files it is, when it names none.
+        var choose: String? = nil
         let path: String
         let kind: String
         var headers: [String: String]?
+
+        /// What the stream engine opens it by, as JSON; nil for a file with an address.
+        var release: String? {
+            struct Held: Codable { let torrent: Torrent?, usenet: Usenet?, choose: String? }
+            guard torrent != nil || usenet != nil else { return nil }
+            return (try? JSONEncoder().encode(Held(torrent: torrent, usenet: usenet, choose: choose)))
+                .map { String(decoding: $0, as: UTF8.self) }
+        }
     }
 
     struct SpecText: Codable {
@@ -72,11 +99,16 @@ final class DownloadQueue: NSObject {
     /// iOS's handler for background transfer events that relaunched the app.
     var backgroundCompletion: (() -> Void)?
 
+    /// Finished downloads: the app's Documents, which the Files app shows.
     nonisolated let folder: URL
+    /// Where they were before that. Nothing is there once all of it has moved.
+    nonisolated let earlier: URL
     nonisolated let incoming: URL
     private let stateFile: URL
     private var saved = Saved()
     private var running: [String: URLSessionDownloadTask] = [:]
+    /// Those that go through the stream engine instead.
+    private var fetching: [String: EngineDownload] = [:]
     private var extras: [String: Task<Void, Never>] = [:]
     /// Tasks cancelled on purpose (pause, a network change, removal), not failed.
     private var stopping: Set<String> = []
@@ -125,13 +157,9 @@ final class DownloadQueue: NSObject {
         let support = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: true))
             ?? FileManager.default.temporaryDirectory
-        var folder = support.appendingPathComponent("Downloads", isDirectory: true)
+        folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? support
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // Episodes can be many gigabytes: never in iCloud backups.
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? folder.setResourceValues(values)
-        self.folder = folder
+        earlier = support.appendingPathComponent("Downloads", isDirectory: true)
         incoming = support.appendingPathComponent("Downloads-incoming", isDirectory: true)
         try? FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
         stateFile = support.appendingPathComponent("downloads.json")
@@ -142,6 +170,24 @@ final class DownloadQueue: NSObject {
             saved = loaded
         }
         for i in saved.jobs.indices where saved.jobs[i].state == .downloading { saved.jobs[i].state = .queued }
+        // Once, before anything is read or fetched. The queue has its files by where they are in the folder.
+        let move = DownloadPlaces.move(from: earlier, to: folder)
+        if move.moved + move.left > 0 {
+            AppLog.info("downloads", "moved \(move.moved) files to where the Files app shows them, \(move.left) left")
+        }
+        noteMissing()
+        EngineHost.shared.holding = { [weak self] in self?.engineHolds($0) }
+        EngineHost.shared.downloadsAway = { [weak self] in
+            DownloadStatus.shared.keepsAppRunning && self?.wantsEngine == true
+        }
+        DownloadStatus.shared.onEnd = { EngineHost.shared.followAway() }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.noteMissing() else { return }
+                self.changed()
+            }
+        }
         monitor.pathUpdateHandler = { [weak self] path in
             // Mobile data with no Wi-Fi counts too: behind some VPNs the path reads as the tunnel, not
             // expensive, and a Wi-Fi-only download started there sat at 0 B, as iOS kept it off cellular.
@@ -209,7 +255,7 @@ final class DownloadQueue: NSObject {
 
     /// A finished download's video or subtitle, which playback may open.
     func localFile(_ text: String) -> URL? {
-        guard DownloadPlaces.isInside(folder, text) else { return nil }
+        guard DownloadPlaces.isInside(folder, text) || DownloadPlaces.isInside(earlier, text) else { return nil }
         let path = text.hasPrefix("file://") ? (URL(string: text)?.path ?? "") : text
         let url = URL(fileURLWithPath: path)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
@@ -258,7 +304,9 @@ final class DownloadQueue: NSObject {
             && spec.id.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }
         guard idOK else { throw DownloadPlaces.Refused(message: "bad id") }
         for file in spec.files {
-            guard let scheme = URL(string: file.url)?.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            if file.release != nil {
+                guard EngineHost.available else { throw DownloadPlaces.Refused(message: "this build has no stream engine") }
+            } else if !["http", "https"].contains(URL(string: file.url)?.scheme?.lowercased()) {
                 throw DownloadPlaces.Refused(message: "only http(s) addresses")
             }
             _ = try DownloadPlaces.place(folder, file.path)
@@ -306,6 +354,7 @@ final class DownloadQueue: NSObject {
         stop(id, keepingResume: false)
         forgetTries(id)
         try? FileManager.default.removeItem(at: resumeFile(id))
+        for position in job.spec.files.indices { try? FileManager.default.removeItem(at: partFile(id, position)) }
         saved.cellular.removeAll { $0 == id }
         if files { deleteFiles(of: job) }
         changed()
@@ -353,14 +402,16 @@ final class DownloadQueue: NSObject {
     private func changed() {
         if restored && networkKnown {
             restartMismatched()
-            for (id, _) in running where !mayRun(id) {
+            for id in Array(running.keys) + Array(fetching.keys) where !mayRun(id) {
                 stop(id, keepingResume: true)
                 if let i = index(id) { saved.jobs[i].state = .queued }
             }
-            var free = saved.concurrent - running.count
+            let engine = EngineHost.shared.mayHold
+            var free = saved.concurrent - running.count - fetching.count
             var started = false
             for job in saved.jobs where free > 0 && job.state == .queued && running[job.spec.id] == nil
-                && !awaitingResume.contains(job.spec.id) && mayRun(job.spec.id) {
+                && fetching[job.spec.id] == nil && !awaitingResume.contains(job.spec.id) && mayRun(job.spec.id)
+                && (engine || !job.spec.files.contains { $0.release != nil }) {
                 start(job.spec.id)
                 free -= 1
                 started = true
@@ -385,7 +436,9 @@ final class DownloadQueue: NSObject {
     /// Fetches the subtitles and art it hasn't got.
     private func startExtras(_ id: String, _ spec: Spec) {
         guard extras[id] == nil else { return }
-        let files = spec.files.filter { $0.kind != "video" }
+        let files = spec.files.filter { file in
+            file.kind != "video" && placed(file.path).map { !FileManager.default.fileExists(atPath: $0.path) } == true
+        }
         let folder = self.folder
         let small = self.small
         extras[id] = Task.detached(priority: .utility) {
@@ -395,9 +448,8 @@ final class DownloadQueue: NSObject {
 
     private func writeTexts(_ spec: Spec) {
         for text in spec.texts ?? [] {
-            guard let file = try? DownloadPlaces.place(folder, text.path),
-                  !FileManager.default.fileExists(atPath: file.path) else { continue }
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard let file = placed(text.path), !FileManager.default.fileExists(atPath: file.path) else { continue }
+            try? DownloadPlaces.makeFolder(for: file, in: folder)
             try? text.text.write(to: file, atomically: true, encoding: .utf8)
         }
     }
@@ -412,7 +464,7 @@ final class DownloadQueue: NSObject {
             for (name, value) in file.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
             do {
                 let data = try await fetchExtra(request, session: session)
-                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try DownloadPlaces.makeFolder(for: target, in: folder)
                 try data.write(to: target, options: .atomic)
             } catch {
                 AppLog.warn("downloads", "download \(id): skipped \(file.path): \(error.localizedDescription)")
@@ -477,8 +529,9 @@ final class DownloadQueue: NSObject {
         let files = videos(id)
         guard position < files.count else { return finishJob(id) }
         let file = files[position]
-        guard let target = try? DownloadPlaces.place(folder, file.path) else { return fail(id, "bad file name") }
+        guard let target = placed(file.path) else { return fail(id, "bad file name") }
         if FileManager.default.fileExists(atPath: target.path) { return startVideo(id, index: position + 1, after: wait) }
+        if let release = file.release { return fetch(id, index: position, release, after: wait) }
         guard let url = URL(string: file.url) else { return fail(id, "bad address") }
         var request = URLRequest(url: url)
         for (name, value) in file.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
@@ -521,6 +574,42 @@ final class DownloadQueue: NSObject {
         if wait > 0 { task.earliestBeginDate = Date().addingTimeInterval(wait) }
         running[id] = task
         task.resume()
+    }
+
+    /// A torrent's or usenet release's file, through the stream engine, from what its part file has.
+    private func fetch(_ id: String, index position: Int, _ release: String, after wait: TimeInterval) {
+        let part = partFile(id, position)
+        AppLog.info("downloads", "download \(id): through the stream engine, from \(DownloadPlaces.size(of: part) ?? 0) bytes in")
+        fetching[id] = EngineDownload(release, to: part, after: wait) { [weak self] bytes, total in
+            self?.progress(id, written: bytes, expected: total ?? 0)
+        } ended: { [weak self] failure in
+            guard let self else { return }
+            self.fetching[id] = nil
+            guard let failure else { return self.videoArrived(id, position: position, staged: part) }
+            if !self.triesAgain(id, after: failure, mayPass: true) { self.fail(id, failure) }
+        }
+    }
+
+    /// The stream engine stops, and what goes through it waits; or it may be used again.
+    private func engineHolds(_ may: Bool) {
+        if !may {
+            guard !fetching.isEmpty else { return }
+            for id in Array(fetching.keys) {
+                stop(id, keepingResume: true)
+                if let i = index(id) { saved.jobs[i].state = .queued }
+            }
+            AppLog.info("downloads", "torrent and usenet downloads wait for the stream engine")
+        } else if !wantsEngine {
+            return
+        }
+        changed()
+    }
+
+    /// Whether a download goes through the stream engine, or is next to.
+    private var wantsEngine: Bool {
+        saved.jobs.contains {
+            [.queued, .downloading].contains($0.state) && $0.spec.files.contains { $0.release != nil } && mayRun($0.spec.id)
+        }
     }
 
     /// How far in resume data says the transfer got (`NSURLSessionResumeBytesReceived`), for the log.
@@ -831,6 +920,10 @@ final class DownloadQueue: NSObject {
     /// Cancels a running transfer on purpose, keeping what it fetched to resume from.
     private func stop(_ id: String, keepingResume: Bool) {
         extras.removeValue(forKey: id)?.cancel()
+        if let fetch = fetching.removeValue(forKey: id) {
+            fetch.stop()
+            speeds[id] = nil
+        }
         guard let task = running.removeValue(forKey: id) else { return }
         stopping.insert(id)
         rewrittenResume.remove(id)
@@ -890,7 +983,7 @@ final class DownloadQueue: NSObject {
             return
         }
         do {
-            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try DownloadPlaces.makeFolder(for: target, in: folder)
             if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
             try FileManager.default.moveItem(at: staged, to: target)
             let size = (try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
@@ -918,7 +1011,9 @@ final class DownloadQueue: NSObject {
             await pending?.value
             guard let i = self.index(id), self.saved.jobs[i].state == .downloading else { return }
             self.saved.jobs[i].state = .done
-            self.saved.jobs[i].bytes = max(self.saved.jobs[i].bytes, self.saved.jobs[i].finished)
+            // The files' own size counts too, for one put back in the Files app rather than fetched.
+            let size = self.videos(id).compactMap { self.placed($0.path) }.compactMap { DownloadPlaces.size(of: $0) }.reduce(0, +)
+            self.saved.jobs[i].bytes = max(self.saved.jobs[i].bytes, self.saved.jobs[i].finished, Int64(size))
             self.saved.jobs[i].total = self.saved.jobs[i].bytes
             self.saved.cellular.removeAll { $0 == id }
             self.speeds[id] = nil
@@ -975,7 +1070,7 @@ final class DownloadQueue: NSObject {
             }
             if job.state == .done {
                 let placed = job.spec.files.compactMap { file -> (String, URL)? in
-                    guard file.kind != "image", let url = try? DownloadPlaces.place(folder, file.path) else { return nil }
+                    guard file.kind != "image", let url = self.placed(file.path) else { return nil }
                     return (file.kind, url)
                 }
                 entry["video"] = JSON.orNull(placed.first { $0.0 == "video" }?.1.path)
@@ -983,8 +1078,8 @@ final class DownloadQueue: NSObject {
             }
             return entry
         }
-        // The page writes "Saved to" before it: "Saved to this iPhone".
-        return ["type": "download-state", "folder": "this \(UIDevice.current.model)", "jobs": jobs]
+        // The page writes "Saved to" before it.
+        return ["type": "download-state", "folder": "AIOStreams in the Files app", "jobs": jobs]
     }
 
     private func updateTimer() {
@@ -1051,6 +1146,38 @@ final class DownloadQueue: NSObject {
 
     private func resumeFile(_ id: String) -> URL { incoming.appendingPathComponent("\(id).resume") }
 
+    /// What the stream engine's fetch has so far. Not beside the video, where the Files app would show it.
+    private func partFile(_ id: String, _ position: Int) -> URL { incoming.appendingPathComponent("\(id)-\(position).part") }
+
+    /// Where a download's file is: in the folder, or still in the earlier one if it couldn't be moved.
+    private func placed(_ path: String) -> URL? {
+        guard let file = try? DownloadPlaces.place(folder, path) else { return nil }
+        if !FileManager.default.fileExists(atPath: file.path), let old = try? DownloadPlaces.place(earlier, path),
+           FileManager.default.fileExists(atPath: old.path) { return old }
+        return file
+    }
+
+    /// Downloads whose video was deleted or moved in the Files app say so, and Retry fetches it again, or finds
+    /// it put back. True if there are any.
+    @discardableResult
+    private func noteMissing() -> Bool {
+        guard FileManager.default.fileExists(atPath: folder.path) else { return false }
+        var found = false
+        for i in saved.jobs.indices where saved.jobs[i].state == .done {
+            let videos = saved.jobs[i].spec.files.filter { $0.kind == "video" }
+            guard videos.contains(where: { file in
+                placed(file.path).map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
+            }) else { continue }
+            AppLog.info("downloads", "download \(saved.jobs[i].spec.id): its video is gone from the folder")
+            saved.jobs[i].state = .failed
+            saved.jobs[i].error = "Its video was deleted or moved in the Files app"
+            saved.jobs[i].finished = 0
+            saved.jobs[i].bytes = 0
+            found = true
+        }
+        return found
+    }
+
     private func save() {
         guard let data = try? JSONEncoder().encode(saved) else { return }
         try? data.write(to: stateFile, options: .atomic)
@@ -1064,7 +1191,7 @@ final class DownloadQueue: NSObject {
             try? FileManager.default.removeItem(at: DownloadPlaces.part(of: file))
             // Empty folders up to the downloads folder go too.
             var dir = file.deletingLastPathComponent()
-            while dir.path.hasPrefix(folder.path + "/"),
+            while dir.path.hasPrefix(folder.path + "/") || dir.path.hasPrefix(earlier.path + "/"),
                   (try? FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty) == true {
                 try? FileManager.default.removeItem(at: dir)
                 dir = dir.deletingLastPathComponent()
@@ -1074,7 +1201,7 @@ final class DownloadQueue: NSObject {
 
     private func paths(of job: Job) -> [URL] {
         (job.spec.files.map(\.path) + (job.spec.texts ?? []).map(\.path))
-            .compactMap { try? DownloadPlaces.place(folder, $0) }
+            .compactMap { placed($0) }
     }
 
     nonisolated static func parse(_ description: String?) -> (String, Int)? {

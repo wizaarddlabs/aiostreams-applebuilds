@@ -2,12 +2,13 @@
 //! (packages/android/natives/rust/src/engine_host.rs). The page's stream messages go in as
 //! JSON; the host's answers come back as JSON through the callback.
 
+use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-use host::{Host, Profile};
+use host::{Held, Host, Profile};
 
 /// How long a new host waits for the one stopped before it to let go of the state folder.
 const LET_GO: Duration = Duration::from_secs(5);
@@ -28,7 +29,9 @@ struct State {
 }
 
 struct Running {
-    host: Host,
+    host: Arc<Host>,
+    /// The downloads still waiting for an address, each with a handle of the host.
+    waiting: Arc<Mutex<HashSet<String>>>,
     stopped: Arc<Stopped>,
     /// Set as it's stopped: what it still says is of streams that are gone.
     quiet: Arc<AtomicBool>,
@@ -131,7 +134,8 @@ pub extern "C" fn aio_engine_start(
     });
     let Ok(host) = started else { return false };
     state.running = Some(Running {
-        host,
+        host: Arc::new(host),
+        waiting: Arc::default(),
         stopped,
         quiet,
     });
@@ -145,6 +149,7 @@ pub extern "C" fn aio_engine_stop() -> bool {
     let mut state = state();
     let Some(Running {
         host,
+        waiting,
         stopped,
         quiet,
     }) = state.running.take()
@@ -152,7 +157,10 @@ pub extern "C" fn aio_engine_stop() -> bool {
         return false;
     };
     quiet.store(true, Ordering::Release);
-    // Its worker quits with its last handle.
+    // Its worker quits with its last handle, which a download still waiting has too until it's let go.
+    for key in waiting.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        host.release(key);
+    }
     drop(host);
     if !stopped.wait(STOPPING) {
         state.stopping = Some(stopped);
@@ -166,6 +174,50 @@ pub extern "C" fn aio_engine_send(json: *const c_char) -> bool {
     match (&state().running, text(json)) {
         (Some(running), Some(json)) => running.host.send_json(&json),
         _ => false,
+    }
+}
+
+/// Opens a release's file for a download, under the app's own `key`, and waits up to `timeout_ms` for the
+/// address to read it at: `{"url"}` or `{"error"}`, to free with `aio_engine_free`. `held` is JSON with
+/// the page's `torrent` or `usenet`, and `choose`. A torrent's file is served only as verified. It stays
+/// open until `aio_engine_release` or a stop, whatever the page closes.
+#[unsafe(no_mangle)]
+pub extern "C" fn aio_engine_hold(
+    key: *const c_char,
+    held: *const c_char,
+    timeout_ms: u64,
+) -> *mut c_char {
+    let answer = match hold(text(key), text(held), Duration::from_millis(timeout_ms)) {
+        Ok(url) => serde_json::json!({ "url": url }),
+        Err(error) => serde_json::json!({ "error": error }),
+    };
+    CString::new(answer.to_string()).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+fn hold(key: Option<String>, held: Option<String>, timeout: Duration) -> Result<String, String> {
+    let (Some(key), Some(held)) = (key, held) else {
+        return Err("nothing to hold".into());
+    };
+    let held: Held = serde_json::from_str(&held).map_err(|e| e.to_string())?;
+    // Not under the lock, which a stop and the page's messages take meanwhile.
+    let (host, waiting) = match &state().running {
+        Some(running) => {
+            let keys = &running.waiting;
+            keys.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+            (running.host.clone(), keys.clone())
+        }
+        None => return Err("the engine isn't running".into()),
+    };
+    let answer = host.hold(&key, held, timeout);
+    waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+    answer
+}
+
+/// Closes a file `aio_engine_hold` opened, or stops waiting for it.
+#[unsafe(no_mangle)]
+pub extern "C" fn aio_engine_release(key: *const c_char) {
+    if let (Some(running), Some(key)) = (&state().running, text(key)) {
+        running.host.release(&key);
     }
 }
 
