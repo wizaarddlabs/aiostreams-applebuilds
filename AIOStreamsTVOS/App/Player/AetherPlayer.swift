@@ -315,7 +315,6 @@ final class AetherPlayer {
         // The app plays no other sound, so the session goes when playback does; otherwise a
         // receiver can keep repeating the last Atmos frame after the player is gone.
         engine.deactivatesAudioSessionOnStop = true
-        // An MKV's own subtitles are drawn from what the engine reads for the video.
         applySubtitleReach()
         // A video paused on the way to the Home screen (the app pauses it as it goes to the background) keeps its session
         // through the background, so coming back doesn't open it again (`becameActive`). It doesn't play in the
@@ -1052,13 +1051,19 @@ final class AetherPlayer {
 
     /**
      * How far from the video the subtitles are shown, for the engine. Told that they can come early, it reads
-     * the file a second time to have them, which on a remote MKV is the whole video again; at 0 it takes them
-     * from the video's own read, minutes ahead of the picture. Only a delay past what that has decoded, 15 s
-     * for Blu-ray's pictures, needs the second read. A later one needs only what was kept.
+     * the file a second time for them, which on a remote MKV is the whole video again. For pictures, as
+     * Blu-ray's, that's asked for only with a delay past the 15 s it decodes ahead anyway: without it the engine
+     * still reads the few seconds around each seek. For text it doesn't, and a line, or an ASS sign, that began
+     * before the place a seek lands on would be missing, so text keeps the second read, as the engine has it.
+     * A later delay needs only what was kept.
      */
     private func applySubtitleReach() {
         let delay = subtitleDelaySeconds
-        let early = delay < -10 ? min(5 - delay, 60) : 0, late = max(60, delay + 5)
+        // The one shown, and the one the page's subtitle sync reads the lines of.
+        let isText = engine.subtitleTracks.contains {
+            !$0.isExternal && ($0.id == engine.activeSubtitleTrackIndex || $0.id == watchedTrack) && !Self.isPictureCodec($0.codec)
+        }
+        let early = isText ? 60 : delay < -10 ? min(5 - delay, 60) : 0, late = max(60, delay + 5)
         if engine.maximumSubtitleAdvanceSeconds != early { engine.maximumSubtitleAdvanceSeconds = early }
         if engine.maximumSubtitleDelaySeconds != late { engine.maximumSubtitleDelaySeconds = late }
     }
@@ -2369,6 +2374,10 @@ final class AetherPlayer {
                 self.setOverlayTime(self.engine.clock.sourceTime, active: index)
             }
             .store(in: &watching)
+        engine.$activeSubtitleTrackIndex.map { _ in () }.merge(with: engine.$subtitleTracks.map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.applySubtitleReach() }
+            .store(in: &watching)
         engine.$subtitleCues
             .sink { [weak self] cues in self?.subtitles.setCues(cues) }
             .store(in: &watching)
@@ -2799,6 +2808,7 @@ final class AetherPlayer {
             return EngineLogBook.note("[sync] no second read of catch-up picture subtitle track \(id)")
         }
         watchedTrack = index
+        applySubtitleReach()
         let pictures = Self.isPictureCodec(track.codec)
         /*
          * Every line from the file's index at once where it has one, as AIOStreams' desktop and Android
@@ -2914,6 +2924,7 @@ final class AetherPlayer {
         indexLinesSent = false
         guard watchedTrack != nil else { return }
         watchedTrack = nil
+        applySubtitleReach()
         engine.clearSecondarySubtitle()
     }
 

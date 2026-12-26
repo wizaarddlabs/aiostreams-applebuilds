@@ -50,6 +50,10 @@ final class DownloadQueue: NSObject {
         /// The mobile data rule its transfer was made with, which its resume data keeps. nil from before it
         /// was saved, so a queue saved then still loads.
         var startedCellular: Bool? = nil
+        /// Tries again made by itself since it last got further than before, and how far that was; kept, as
+        /// iOS can end the app between two. nil for none.
+        var tries: Int? = nil
+        var furthest: Int64? = nil
     }
 
     private struct Saved: Codable {
@@ -86,9 +90,6 @@ final class DownloadQueue: NSObject {
     /// it starts over by itself rather than show as failed.
     private var rewrittenResume: Set<String> = []
     private static let systemCancelLimit = 3
-    /// Tries again made by itself, by download, since it last got further than before; and how far that was.
-    private var tries: [String: Int] = [:]
-    private var furthest: [String: Int64] = [:]
     /// Transfers going on from resume data, until the video's bytes arrive.
     private var resumed: Set<String> = []
     /// A transfer's own failure (an HTTP error, a file that would not move), noted by the delegate
@@ -371,21 +372,25 @@ final class DownloadQueue: NSObject {
         updateTimer()
     }
 
-    private func start(_ id: String) {
+    private func start(_ id: String, after wait: TimeInterval = 0) {
         guard let i = index(id) else { return }
         saved.jobs[i].state = .downloading
         saved.jobs[i].error = nil
         let spec = saved.jobs[i].spec
         writeTexts(spec)
-        if extras[id] == nil {
-            let files = spec.files.filter { $0.kind != "video" }
-            let folder = self.folder
-            let small = self.small
-            extras[id] = Task.detached(priority: .utility) {
-                await Self.fetchExtras(files, into: folder, session: small, id: id)
-            }
+        startExtras(id, spec)
+        startVideo(id, index: 0, after: wait)
+    }
+
+    /// Fetches the subtitles and art it hasn't got.
+    private func startExtras(_ id: String, _ spec: Spec) {
+        guard extras[id] == nil else { return }
+        let files = spec.files.filter { $0.kind != "video" }
+        let folder = self.folder
+        let small = self.small
+        extras[id] = Task.detached(priority: .utility) {
+            await Self.fetchExtras(files, into: folder, session: small, id: id)
         }
-        startVideo(id, index: 0)
     }
 
     private func writeTexts(_ spec: Spec) {
@@ -446,23 +451,26 @@ final class DownloadQueue: NSObject {
      * on with the app away, and the download goes on as downloading, from its resume data where it has some.
      */
     private func triesAgain(_ id: String, after message: String, mayPass: Bool) -> Bool {
-        let tried = tries[id] ?? 0
-        guard mayPass, let wait = DownloadRetry.wait(after: tried),
-              let i = index(id), saved.jobs[i].state == .downloading else { return false }
-        tries[id] = tried + 1
+        // Queued is one iOS ended the app in the middle of, whose failure started the app again.
+        guard mayPass, let i = index(id), [.downloading, .queued].contains(saved.jobs[i].state) else { return false }
+        let tried = saved.jobs[i].tries ?? 0
+        guard let wait = DownloadRetry.wait(after: tried) else { return false }
+        saved.jobs[i].tries = tried + 1
         running[id] = nil
         speeds[id] = nil
         AppLog.warn("downloads", "download \(id): \(message); trying again in \(Int(wait)) s (\(tried + 1) of \(DownloadRetry.waits.count))")
-        startVideo(id, index: 0, after: wait)
+        start(id, after: wait)
         save()
+        updateTimer()
         return true
     }
 
     /// Asked for by the person, or done with: its tries start over.
     private func forgetTries(_ id: String) {
-        tries[id] = nil
-        furthest[id] = nil
         resumed.remove(id)
+        guard let i = index(id) else { return }
+        saved.jobs[i].tries = nil
+        saved.jobs[i].furthest = nil
     }
 
     private func startVideo(_ id: String, index position: Int, after wait: TimeInterval = 0) {
@@ -848,10 +856,13 @@ final class DownloadQueue: NSObject {
 
     private func reattach(_ found: [(String, Int, URLSessionDownloadTask)]) {
         for (id, _, task) in found {
+            // Started since, for one whose failure iOS told first.
+            if running[id] === task { continue }
             if let i = index(id), saved.jobs[i].state == .queued, running[id] == nil {
                 saved.jobs[i].state = .downloading
                 running[id] = task
                 writeTexts(saved.jobs[i].spec)
+                startExtras(id, saved.jobs[i].spec)
             } else {
                 task.cancel()
             }
@@ -870,7 +881,9 @@ final class DownloadQueue: NSObject {
     private static let launchGrace: UInt64 = 2_000_000_000
 
     private func videoArrived(_ id: String, position: Int, staged: URL) {
-        guard let i = index(id), saved.jobs[i].state == .downloading,
+        // Queued is one that finished after iOS had ended the app, which it starts again to say so: its video
+        // was thrown away here, and all of it downloaded again.
+        guard let i = index(id), [.downloading, .queued].contains(saved.jobs[i].state),
               let file = videos(id).dropFirst(position).first,
               let target = try? DownloadPlaces.place(folder, file.path) else {
             try? FileManager.default.removeItem(at: staged)
@@ -888,6 +901,12 @@ final class DownloadQueue: NSObject {
             return
         }
         running[id] = nil
+        if saved.jobs[i].state == .queued {
+            AppLog.info("downloads", "download \(id): its video finished while the app was gone")
+            saved.jobs[i].state = .downloading
+            writeTexts(saved.jobs[i].spec)
+            startExtras(id, saved.jobs[i].spec)
+        }
         startVideo(id, index: position + 1)
     }
 
@@ -931,9 +950,9 @@ final class DownloadQueue: NSObject {
         resumed.remove(id)
         saved.jobs[i].bytes = saved.jobs[i].finished + written
         // Further than it had got, not only what a server that can't resume sends again.
-        if saved.jobs[i].bytes > furthest[id] ?? 0 {
-            furthest[id] = saved.jobs[i].bytes
-            tries[id] = nil
+        if saved.jobs[i].bytes > saved.jobs[i].furthest ?? 0 {
+            saved.jobs[i].furthest = saved.jobs[i].bytes
+            saved.jobs[i].tries = nil
         }
         if expected > 0 { saved.jobs[i].total = saved.jobs[i].finished + expected }
     }

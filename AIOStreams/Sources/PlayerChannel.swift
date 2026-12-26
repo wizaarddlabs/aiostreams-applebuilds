@@ -272,8 +272,11 @@ final class PlayerChannel {
         nowPlaying.onKey = { [weak self] key in self?.send(["type": "media-key", "key": key]) }
         observe()
         overlay.page.send = send
-        // An MKV's own subtitles are drawn from what the engine reads for the video (`applySubtitleReach`).
-        applySubtitleReach(0)
+        engine.$activeSubtitleTrackIndex.map { _ in () }.merge(with: engine.$subtitleTracks.map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.applySubtitleReach() }
+            .store(in: &bag)
+        applySubtitleReach()
         EngineHost.shared.playsAway = { [weak self] in self?.playsAway == true }
         EngineHost.shared.moved = { [weak self] address in self?.streamMoved(address) }
         NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
@@ -288,15 +291,25 @@ final class PlayerChannel {
 
     /**
      * How far from the video the subtitles are shown, for the engine. Told that they can come early, it reads
-     * the file a second time to have them, which on a remote MKV is the whole video again; at 0 it takes them
-     * from the video's own read, minutes ahead of the picture. Only a delay past what that has decoded, 15 s
-     * for Blu-ray's pictures, needs the second read. A later one needs only what was kept.
+     * the file a second time for them, which on a remote MKV is the whole video again. For pictures, as
+     * Blu-ray's, that's asked for only with a delay past the 15 s it decodes ahead anyway: without it the engine
+     * still reads the few seconds around each seek. For text it doesn't, and a line, or an ASS sign, that began
+     * before the place a seek lands on would be missing, so text keeps the second read, as the engine has it.
+     * A later delay needs only what was kept.
      */
-    private func applySubtitleReach(_ delay: Double) {
-        let early = delay < -10 ? min(5 - delay, 60) : 0, late = max(60, delay + 5)
+    private func applySubtitleReach() {
+        let delay = overlay.delay
+        let track = engine.subtitleTracks.first { $0.id == engine.activeSubtitleTrackIndex && !$0.isExternal }
+        let isText = track.map { !Self.pictureCodecs.contains($0.codec.lowercased()) } ?? false
+        let early = isText ? 60 : delay < -10 ? min(5 - delay, 60) : 0, late = max(60, delay + 5)
         if engine.maximumSubtitleAdvanceSeconds != early { engine.maximumSubtitleAdvanceSeconds = early }
         if engine.maximumSubtitleDelaySeconds != late { engine.maximumSubtitleDelaySeconds = late }
     }
+
+    /// Subtitles that are pictures, as the engine names their codecs.
+    private static let pictureCodecs: Set<String> = [
+        "pgssub", "dvdsub", "dvbsub", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle",
+    ]
 
     /// The page's subtitle pick again, where a load of the engine's own dropped it.
     private func keepSubtitle() {
@@ -1672,9 +1685,8 @@ final class PlayerChannel {
             guard !Task.isCancelled, current == generation else { return nil }
             own = engine.subtitleTracks.filter { !$0.isExternal }.sorted { $0.id < $1.id }
         }
-        let pictureCodecs = ["pgssub", "dvdsub", "dvbsub", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle"]
         guard own.count == timelines.count,
-              zip(own, timelines).allSatisfy({ pictureCodecs.contains($0.codec.lowercased()) == $1.isPicture }) else { return nil }
+              zip(own, timelines).allSatisfy({ Self.pictureCodecs.contains($0.codec.lowercased()) == $1.isPicture }) else { return nil }
         return Dictionary(uniqueKeysWithValues: zip(own, timelines).map { track, timeline in
             (String(track.id), timeline.lines.map { ["startMs": $0.start, "endMs": $0.end] })
         })
@@ -1819,7 +1831,7 @@ final class PlayerChannel {
         }
         if let delay = JSON.number(message["subtitleDelayMs"]) {
             overlay.delay = delay / 1000
-            applySubtitleReach(delay / 1000)
+            applySubtitleReach()
         }
         if !echo.isEmpty { state(echo) }
     }
