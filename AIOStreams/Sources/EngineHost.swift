@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 #if canImport(AIOStreamsEngine)
 import AIOStreamsEngine
 #endif
@@ -7,6 +7,12 @@ import AIOStreamsEngine
 /// Android and desktop apps run it: stream messages go to it as JSON (the page's on iPhone, the
 /// app's own on Apple TV), and it answers with loopback addresses for the player, which plays
 /// them like any other stream.
+///
+/// iOS takes a suspended app's sockets away, the engine's loopback listener among them, which then fails
+/// for good. So it stops a while after the app leaves the screen with nothing playing on, and once the app
+/// is back it starts again and opens the page's streams again. They come back at other addresses, which
+/// only the player is told of (`moved`): the page keeps the ones it was given, and `current` says where
+/// they are now. As upstream's Apple app has it (its `EngineChannel`).
 @MainActor
 final class EngineHost {
     static let shared = EngineHost()
@@ -28,7 +34,36 @@ final class EngineHost {
     /// Where its answers go, as JSON text: the page through the bridge, or the Apple TV's streams.
     var send: (String) -> Void = { _ in }
 
-    private var started = false
+    /// Hears the page's address of a stream that was opened again, or couldn't be.
+    var moved: (_ address: String) -> Void = { _ in }
+    /// Whether something plays on with the app off the screen, asked as the engine is about to stop.
+    var playsAway: () -> Bool = { false }
+
+    /// A stream the page has open.
+    private struct Stream {
+        /// The page's messages for it, as JSON, sent again to the next host.
+        let request: String
+        var choice: String?
+        var stats: String?
+        /// What the page knows it by.
+        var address: String?
+        /// Where it is now; nil while it's opened again.
+        var current: String?
+        /// It couldn't be opened again.
+        var isGone = false
+    }
+
+    private var streams: [String: Stream] = [:]
+    private var settings: String?
+    private var running = false
+    /// Counts the hosts, so nothing one said before it stopped is taken for the next one's.
+    private var run = 0
+    private var needed = true
+    private var ending: (timer: Timer, task: UIBackgroundTaskIdentifier)?
+    /// Kept through a short look at another app.
+    private static let grace: TimeInterval = 15
+    /// Calls to the engine in order, off the main thread, as one can wait seconds on a host that's stopping.
+    private let queue = DispatchQueue(label: "io.github.aiostreams.engine", qos: .userInitiated)
 
     nonisolated static var version: String? {
         #if canImport(AIOStreamsEngine)
@@ -40,14 +75,118 @@ final class EngineHost {
         #endif
     }
 
-    /// A message for it, as JSON.
-    func receive(_ json: String) {
+    /// A page message for it, as JSON and as read.
+    func receive(_ json: String, _ message: [String: Any]) {
+        let type = message["type"] as? String ?? "", id = message["id"] as? String
+        // Kept for every host: one that isn't running gets them as it starts.
+        var kept = true
+        switch type {
+        case "engine-settings": settings = json
+        case "stream-open": if let id { streams[id] = Stream(request: json) }
+        case "stream-choose": if let id { streams[id]?.choice = json }
+        case "stream-stats": if let id { streams[id]?.stats = json }
+        case "stream-close": if let id { streams[id] = nil } else { streams = [:] }
+        default: kept = false
+        }
+        if running { return push(json) }
+        // Nothing to start one for, or it would only end with the app's suspension.
+        guard needed, !kept || type == "stream-open", start() else { return }
+        if !kept { push(json) }
+    }
+
+    /// Where the stream the page knows by `address` is now; any other address as it is.
+    func current(_ address: String) -> String {
+        streams.values.first { $0.address == address }?.current ?? address
+    }
+
+    /// Whether the stream the page knows by `address` has stopped and isn't open again yet.
+    func isMoving(_ address: String) -> Bool {
+        streams.values.contains { $0.address == address && $0.current == nil && !$0.isGone }
+    }
+
+    /// Whether the app is in front, or plays on from behind.
+    func setNeeded(_ next: Bool) {
+        needed = next
+        if next {
+            stopEnding()
+            if !running, !streams.isEmpty { _ = start() }
+        } else if running, ending == nil {
+            let task = UIApplication.shared.beginBackgroundTask(withName: "Keep the stream engine") { [weak self] in
+                self?.end()
+            }
+            let timer = Timer.scheduledTimer(withTimeInterval: Self.grace, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    // Started playing meanwhile, as the Picture in Picture window can.
+                    if self.playsAway() { self.setNeeded(true) } else { self.end() }
+                }
+            }
+            ending = (timer, task)
+        }
+    }
+
+    private func stopEnding() {
+        guard let ending else { return }
+        self.ending = nil
+        ending.timer.invalidate()
+        UIApplication.shared.endBackgroundTask(ending.task)
+    }
+
+    private func end() {
+        guard let ending else { return }
+        self.ending = nil
+        ending.timer.invalidate()
+        running = false
+        run += 1
+        for id in streams.keys { streams[id]?.current = nil }
+        AppLog.info("engine", "stopped with the app away, \(streams.count) streams open")
+        queue.async {
+            #if canImport(AIOStreamsEngine)
+            _ = aio_engine_stop()
+            #endif
+            DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(ending.task) }
+        }
+    }
+
+    private func push(_ json: String) {
         #if canImport(AIOStreamsEngine)
-        guard start() else { return }
-        if !aio_engine_send(json) {
-            AppLog.warn("engine", "a message it doesn't take: \(json.prefix(80))")
+        queue.async {
+            if !aio_engine_send(json) {
+                AppLog.warn("engine", "a message it doesn't take: \(json.prefix(80))")
+            }
         }
         #endif
+    }
+
+    private func heard(_ json: String, run: Int) {
+        guard run == self.run else { return }
+        guard let message = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+              let id = message["id"] as? String, let stream = streams[id] else { return send(json) }
+        // Of one the page had already, news of its opening again is the app's alone.
+        let again = stream.address != nil && stream.current == nil && !stream.isGone
+        switch message["type"] as? String {
+        case "stream-ready":
+            guard let url = message["url"] as? String else { break }
+            streams[id]?.current = url
+            guard let address = stream.address else {
+                streams[id]?.address = url
+                break
+            }
+            AppLog.info("engine", "stream \(id) is open again")
+            if let stats = stream.stats { push(stats) }
+            return moved(address)
+        case "stream-files":
+            // The page's pick from the release, made the first time.
+            if let choice = stream.choice { return push(choice) }
+        case "stream-failed", "stream-problem":
+            guard again, let address = stream.address else { break }
+            AppLog.warn("engine", "stream \(id) couldn't be opened again: \(json.prefix(200))")
+            streams[id]?.isGone = true
+            return moved(address)
+        default:
+            break
+        }
+        send(json)
     }
 
     /// Its memory, peers and upload follow the device (the engine's `Phone` and `Tv` profiles).
@@ -59,30 +198,48 @@ final class EngineHost {
         #endif
     }
 
-    #if canImport(AIOStreamsEngine)
-    /// Starts it on the first message for it; its engines start with their first stream.
+    /// Starts it with the page's settings and the streams it has open; its engines start with their first
+    /// stream. On the first message that needs it.
     private func start() -> Bool {
-        if started { return true }
+        #if canImport(AIOStreamsEngine)
         // Its state (what torrents it has seen, how they played) and its disk cache, which the
         // system may clear when space runs low.
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Engine", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        started = dir.path.withCString { path in
-            aio_engine_start(path, Self.profile, { context, json in
-                guard let context, let json else { return }
-                let text = String(cString: json)
-                let host = Unmanaged<EngineHost>.fromOpaque(context).takeUnretainedValue()
-                DispatchQueue.main.async { MainActor.assumeIsolated { host.send(text) } }
-            }, context)
+        running = true
+        run += 1
+        let run = self.run
+        queue.async {
+            let started = aio_engine_start(dir.path, Self.profile, { context, json in
+                guard let json else { return }
+                let text = String(cString: json), run = Int(bitPattern: context)
+                DispatchQueue.main.async { MainActor.assumeIsolated { EngineHost.shared.heard(text, run: run) } }
+            }, UnsafeMutableRawPointer(bitPattern: run))
+            if started {
+                AppLog.info("engine", "started \(Self.version ?? "?") in \(dir.lastPathComponent)")
+            } else {
+                AppLog.warn("engine", "couldn't start")
+                DispatchQueue.main.async { MainActor.assumeIsolated { EngineHost.shared.couldntStart(run) } }
+            }
         }
-        if started {
-            AppLog.info("engine", "started \(Self.version ?? "?") in \(dir.lastPathComponent)")
-        } else {
-            AppLog.warn("engine", "couldn't start")
-        }
-        return started
+        if let settings { push(settings) }
+        for id in streams.keys.sorted() { if let stream = streams[id] { push(stream.request) } }
+        return true
+        #else
+        return false
+        #endif
     }
-    #endif
+
+    /// The next message tries again; a stream being opened again is given up on.
+    private func couldntStart(_ run: Int) {
+        guard run == self.run else { return }
+        running = false
+        self.run += 1
+        for (id, stream) in streams where stream.current == nil {
+            guard let address = stream.address else { continue }
+            streams[id]?.isGone = true
+            moved(address)
+        }
+    }
 }

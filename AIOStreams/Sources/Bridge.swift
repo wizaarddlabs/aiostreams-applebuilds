@@ -45,7 +45,7 @@ final class Bridge: NSObject {
         }
         // Streams of torrents and usenet releases, which the engine answers itself.
         if EngineHost.available, EngineHost.handles(type) {
-            EngineHost.shared.receive(text)
+            EngineHost.shared.receive(text, json)
             return
         }
         onMessage(type, json)

@@ -3,11 +3,69 @@
 //! JSON; the host's answers come back as JSON through the callback.
 
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
 use host::{Host, Profile};
 
-static HOST: OnceLock<Host> = OnceLock::new();
+/// How long a new host waits for the one stopped before it to let go of the state folder.
+const LET_GO: Duration = Duration::from_secs(5);
+/// How long a stop waits for it, with iOS about to suspend the app.
+const STOPPING: Duration = Duration::from_secs(2);
+
+/// iOS takes a suspended app's sockets, the host's loopback listener among them, whose accept loop
+/// then fails for good. So the app stops the host before that and starts another once it's back.
+static STATE: Mutex<State> = Mutex::new(State {
+    running: None,
+    stopping: None,
+});
+
+struct State {
+    running: Option<Running>,
+    /// The host stopped last, until it has let go of everything.
+    stopping: Option<Arc<Stopped>>,
+}
+
+struct Running {
+    host: Host,
+    stopped: Arc<Stopped>,
+    /// Set as it's stopped: what it still says is of streams that are gone.
+    quiet: Arc<AtomicBool>,
+}
+
+/// Whether a host has finished stopping. Its worker owns the closure it speaks through and drops it
+/// once the engines have let go of the state folder, and the `Gone` in it with it.
+#[derive(Default)]
+struct Stopped {
+    done: Mutex<bool>,
+    told: Condvar,
+}
+
+impl Stopped {
+    /// Whether it had stopped within `longest`.
+    fn wait(&self, longest: Duration) -> bool {
+        let done = self.done.lock().unwrap_or_else(|e| e.into_inner());
+        let (done, _) = self
+            .told
+            .wait_timeout_while(done, longest, |done| !*done)
+            .unwrap_or_else(|e| e.into_inner());
+        *done
+    }
+}
+
+struct Gone(Arc<Stopped>);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        *self.0.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.0.told.notify_all();
+    }
+}
+
+fn state() -> MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Called on the host's own threads with a message for the page, as JSON. The text is only
 /// valid during the call.
@@ -35,8 +93,9 @@ pub extern "C" fn aio_engine_version() -> *mut c_char {
     CString::new(host::VERSION).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
-/// Starts the host once per process, keeping its state and cache in `dir`. `profile` is
-/// `phone`, `tv` or `lite`. True once it runs, false when it couldn't start.
+/// Starts the host unless one runs, keeping its state and cache in `dir`, once the one stopped
+/// before it has let go of them. `profile` is `phone`, `tv` or `lite`. True once it runs, false
+/// when it couldn't start. `emit` gets `context` with each message of this host's.
 #[unsafe(no_mangle)]
 pub extern "C" fn aio_engine_start(
     dir: *const c_char,
@@ -44,7 +103,8 @@ pub extern "C" fn aio_engine_start(
     emit: Emit,
     context: *mut c_void,
 ) -> bool {
-    if HOST.get().is_some() {
+    let mut state = state();
+    if state.running.is_some() {
         return true;
     }
     let Some(dir) = text(dir) else { return false };
@@ -53,24 +113,58 @@ pub extern "C" fn aio_engine_start(
         Some("lite") => Profile::Lite,
         _ => Profile::Phone,
     };
+    if let Some(stopping) = state.stopping.take() {
+        stopping.wait(LET_GO);
+    }
     let listener = Listener { emit, context };
+    let stopped = Arc::new(Stopped::default());
+    let quiet = Arc::new(AtomicBool::new(false));
+    let (gone, hushed) = (Gone(stopped.clone()), quiet.clone());
     let started = Host::start(dir.into(), profile, move |message| {
-        let listener = &listener;
+        let (listener, _held) = (&listener, &gone);
+        if hushed.load(Ordering::Acquire) {
+            return;
+        }
         if let Ok(json) = CString::new(message.to_json()) {
             (listener.emit)(listener.context, json.as_ptr());
         }
     });
-    match started {
-        Ok(host) => HOST.set(host).is_ok() || HOST.get().is_some(),
-        Err(_) => false,
+    let Ok(host) = started else { return false };
+    state.running = Some(Running {
+        host,
+        stopped,
+        quiet,
+    });
+    true
+}
+
+/// Stops the host, with every stream it serves; `aio_engine_start` starts another. Waits up to two
+/// seconds for it to have let go. False when none ran.
+#[unsafe(no_mangle)]
+pub extern "C" fn aio_engine_stop() -> bool {
+    let mut state = state();
+    let Some(Running {
+        host,
+        stopped,
+        quiet,
+    }) = state.running.take()
+    else {
+        return false;
+    };
+    quiet.store(true, Ordering::Release);
+    // Its worker quits with its last handle.
+    drop(host);
+    if !stopped.wait(STOPPING) {
+        state.stopping = Some(stopped);
     }
+    true
 }
 
 /// A page message as JSON; false when it is none of the host's, or the host isn't running.
 #[unsafe(no_mangle)]
 pub extern "C" fn aio_engine_send(json: *const c_char) -> bool {
-    match (HOST.get(), text(json)) {
-        (Some(host), Some(json)) => host.send_json(&json),
+    match (&state().running, text(json)) {
+        (Some(running), Some(json)) => running.host.send_json(&json),
         _ => false,
     }
 }

@@ -272,6 +272,11 @@ final class PlayerChannel {
         nowPlaying.onKey = { [weak self] key in self?.send(["type": "media-key", "key": key]) }
         observe()
         overlay.page.send = send
+        EngineHost.shared.playsAway = { [weak self] in self?.playsAway == true }
+        EngineHost.shared.moved = { [weak self] address in self?.streamMoved(address) }
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { _ in EngineHost.shared.setNeeded(true) }
+            .store(in: &bag)
     }
 
     // MARK: - From the engine
@@ -454,6 +459,7 @@ final class PlayerChannel {
             if readOnInArchive() { return }
             end("eof", error: nil)
         case .error(let message):
+            if waitsForStream() { return }
             if loadSequentially() { return }
             if recoverCatchUp(message) { return }
             end("error", error: message)
@@ -461,6 +467,7 @@ final class PlayerChannel {
             break
         }
         nowPlaying.update(playing: state == .playing)
+        followAway()
     }
 
     // MARK: - Away from the app
@@ -472,6 +479,7 @@ final class PlayerChannel {
 
     private func wentAway() {
         away = hasMedia ? (Date(), engine.currentTime) : nil
+        followAway()
         // Leaving pauses, as in the Android app, unless the Picture in Picture window takes the
         // video or Play in the background is on. The window starts as the app leaves, so it's
         // looked for a moment later.
@@ -500,6 +508,15 @@ final class PlayerChannel {
             return
         }
         guard hasMedia else { return }
+        // A torrent's or usenet release's stream, whose engine stopped while the app was away: it's loaded
+        // where it is now, or as it's open again.
+        if let loaded = streamLoaded, let away, loaded > away.since, !loadedThisLoad { return }
+        if let page = pageURL, EngineHost.shared.isMoving(page) || EngineHost.shared.current(page) != loadedURL,
+           archive == nil {
+            if engine.state != .playing { wantsPaused = true }
+            if !waitsForStream(at: away?.at) { reopen(at: away?.at) }
+            return
+        }
         if engine.needsForegroundVideoRestore {
             // A catch-up read straight through can't be reloaded where it is: its archive again from here.
             if catchUpReadsStraight {
@@ -540,15 +557,68 @@ final class PlayerChannel {
 
     /// The page's last load again, where the title is, or for live, at the edge. A catch-up's archive is
     /// asked for again from where it is, as the same video going on.
-    private func reopen() {
+    private func reopen(at place: Double? = nil) {
         if catchUpReadsStraight { return reopenArchive(at: shownSeconds) }
-        guard var message = lastLoad else { return }
-        let live = JSON.flag(message["live"]) == true
-        let position = engine.currentTime + archiveOffset
+        guard let (message, position) = resumeLoad(at: place) else { return }
         AppLog.info("player", "loading it again at \(Int(position))s")
-        message["startMs"] = live ? 0 : JSON.finite(max(position, 0) * 1000)
         reopenedFrom = position
         load(message)
+    }
+
+    /// The page's last load, from where the title is: by the engine, or `place` where it has let the title go.
+    private func resumeLoad(at place: Double?) -> (message: [String: Any], position: Double)? {
+        guard var message = lastLoad else { return nil }
+        let position = (engine.currentTime > 0 ? engine.currentTime : place ?? 0) + archiveOffset
+        message["startMs"] = JSON.flag(message["live"]) == true ? 0 : JSON.finite(max(position, 0) * 1000)
+        return (message, position)
+    }
+
+    // MARK: - Torrent and usenet streams (`EngineHost`)
+
+    /// What to load once the stream it plays is open again.
+    private var awaiting: [String: Any]?
+    /// When a stream open again was last loaded.
+    private var streamLoaded: Date?
+
+    /// Playing on with the app off the screen: in the background, or in the Picture in Picture window.
+    private var playsAway: Bool {
+        guard hasMedia, playsInBackground || inPictureInPicture() else { return false }
+        switch engine.state {
+        case .playing: return true
+        case .loading, .seeking: return !wantsPaused
+        default: return false
+        }
+    }
+
+    /// Off the screen, whether the stream engine is needed goes by what plays.
+    func followAway() {
+        guard UIApplication.shared.applicationState == .background else { return }
+        EngineHost.shared.setNeeded(playsAway)
+    }
+
+    /// Whether the title's stream has stopped and is being opened again: it's then loaded where it was as it
+    /// comes back, and until then its errors mean nothing.
+    private func waitsForStream(at place: Double? = nil) -> Bool {
+        guard hasMedia, let page = pageURL, EngineHost.shared.isMoving(page) else { return false }
+        if awaiting == nil { awaiting = resumeLoad(at: place ?? away?.at ?? shownSeconds)?.message }
+        guard awaiting != nil else { return false }
+        state(["idle": false, "buffering": true])
+        return true
+    }
+
+    /// A stream is open again, or can't be, and then the load of its old address says so.
+    private func streamMoved(_ address: String) {
+        if let message = awaiting, message["url"] as? String == address {
+            awaiting = nil
+            streamLoaded = Date()
+            reopenedFrom = (JSON.number(message["startMs"]) ?? 0) / 1000
+            return load(message)
+        }
+        guard hasMedia, pageURL == address else { return }
+        // Back but not in front yet, `cameBack` loads it.
+        guard away == nil || engine.state == .playing else { return }
+        streamLoaded = Date()
+        reopen(at: away?.at ?? shownSeconds)
     }
 
     private func state(_ fields: [String: Any]) {
@@ -567,6 +637,12 @@ final class PlayerChannel {
         // A landing under way gives way to the page's seek.
         landing += 1
         archiveSeek = nil
+        // Its stream is being opened again: it starts there instead.
+        if awaiting != nil {
+            awaiting?["startMs"] = JSON.finite(max(seconds, 0) * 1000)
+            shownSeconds = seconds
+            return state(["positionMs": JSON.finite(seconds * 1000)])
+        }
         guard archive != nil, lastLoad != nil, !engine.isLive, readsStraight else {
             Task { await engine.seek(to: seconds, exact: exact) }
             return
@@ -1153,6 +1229,7 @@ final class PlayerChannel {
             }
         }
         if loadedURL != nil { stop() }
+        awaiting = nil
         // The next page says so again.
         overlay.page.setReady(false)
         nowPlaying.setItem(nil)
@@ -1184,7 +1261,15 @@ final class PlayerChannel {
     /// - Parameter reopen: the same video going on from another place (`reopenedLoad`), a catch-up's archive
     ///   asked for again; otherwise a video the page loads.
     private func load(_ message: [String: Any], reopen: Bool = false) {
-        guard var text = message["url"] as? String, var url = Self.playable(text)
+        awaiting = nil
+        // A torrent's or usenet release's stream can have moved from the address the page has for it.
+        guard let page = message["url"] as? String else { return reject("only http(s) urls and downloaded files play") }
+        if EngineHost.shared.isMoving(page) {
+            awaiting = message
+            return state(["idle": false, "buffering": true])
+        }
+        var text = EngineHost.shared.current(page)
+        guard var url = Self.playable(text)
         else { return reject("only http(s) urls and downloaded files play") }
         let headers = (message["headers"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
         let startMs = JSON.number(message["startMs"]) ?? 0
@@ -1412,6 +1497,7 @@ final class PlayerChannel {
                 // A newer load took its place.
             } catch {
                 guard current == self.generation else { return }
+                if self.waitsForStream() { return }
                 if self.loadSequentially() { return }
                 if self.recoverCatchUp(error.localizedDescription) { return }
                 self.end("error", error: error.localizedDescription)
@@ -1606,6 +1692,7 @@ final class PlayerChannel {
         loadTask?.cancel()
         loadTask = nil
         loadedURL = nil
+        awaiting = nil
         engine.stop()
         overlay.clear()
         thumbnails.clear()
