@@ -60,6 +60,9 @@ final class DownloadQueue: NSObject {
         let versionId: String
         let files: [SpecFile]
         var texts: [SpecText]?
+
+        /// It goes through the stream engine.
+        var usesEngine: Bool { files.contains { $0.torrent != nil || $0.usenet != nil } }
     }
 
     enum State: String, Codable {
@@ -336,11 +339,17 @@ final class DownloadQueue: NSObject {
      * or, on a card that says Paused or Waiting for Wi-Fi, the held ones. Not one that dropped off the card
      * earlier, as one paused while others went on. The page is told first (`download-removed`, web/ios-host.patch), or the state that follows
      * would leave them out and the page would add them back as lost.
+     *
+     * Torrents and usenet releases are paused instead. iOS says the same for Stop as for a card it ends to
+     * spare the phone, which is likelier with the stream engine at work, and what they have would be lost.
      */
     private func cancelFromCard(_ ids: [String]) {
-        let open = ids.filter { id in
+        let stopped = ids.filter { id in
             index(id).map { [.downloading, .queued, .paused].contains(saved.jobs[$0].state) } ?? false
         }
+        let fetched = stopped.filter { id in index(id).map { saved.jobs[$0].spec.usesEngine } ?? false }
+        fetched.forEach(pause)
+        let open = stopped.filter { !fetched.contains($0) }
         guard !open.isEmpty else { return }
         saved.cancelledByCard = Array(((saved.cancelledByCard ?? []) + open).suffix(50))
         send?(["type": "download-removed", "ids": open])
@@ -411,7 +420,7 @@ final class DownloadQueue: NSObject {
             var started = false
             for job in saved.jobs where free > 0 && job.state == .queued && running[job.spec.id] == nil
                 && fetching[job.spec.id] == nil && !awaitingResume.contains(job.spec.id) && mayRun(job.spec.id)
-                && (engine || !job.spec.files.contains { $0.release != nil }) {
+                && (engine || !job.spec.usesEngine) {
                 start(job.spec.id)
                 free -= 1
                 started = true
@@ -581,7 +590,10 @@ final class DownloadQueue: NSObject {
         let part = partFile(id, position)
         AppLog.info("downloads", "download \(id): through the stream engine, from \(DownloadPlaces.size(of: part) ?? 0) bytes in")
         fetching[id] = EngineDownload(release, to: part, after: wait) { [weak self] bytes, total in
-            self?.progress(id, written: bytes, expected: total ?? 0)
+            guard let self else { return }
+            let had = self.index(id).map { self.saved.jobs[$0].bytes } ?? 0
+            self.progress(id, written: bytes, expected: total ?? 0)
+            if bytes > had { self.askForCardAgain() }
         } ended: { [weak self] failure in
             guard let self else { return }
             self.fetching[id] = nil
@@ -589,6 +601,19 @@ final class DownloadQueue: NSObject {
             if !self.triesAgain(id, after: failure, mayPass: true) { self.fail(id, failure) }
         }
     }
+
+    /// iOS ends the card of a download that moves nothing for about 30 s, and a torrent can take longer to find
+    /// its peers. Without one it stops as the app leaves the screen, so one is asked for as it moves again.
+    private func askForCardAgain() {
+        guard #available(iOS 26.0, *), !DownloadStatus.shared.cardShown,
+              UIApplication.shared.applicationState == .active,
+              Date().timeIntervalSince(cardAsked) > Self.cardEvery else { return }
+        cardAsked = Date()
+        cardIfRunning()
+    }
+
+    private var cardAsked = Date.distantPast
+    private static let cardEvery: TimeInterval = 60
 
     /// The stream engine stops, and what goes through it waits; or it may be used again.
     private func engineHolds(_ may: Bool) {
@@ -608,7 +633,7 @@ final class DownloadQueue: NSObject {
     /// Whether a download goes through the stream engine, or is next to.
     private var wantsEngine: Bool {
         saved.jobs.contains {
-            [.queued, .downloading].contains($0.state) && $0.spec.files.contains { $0.release != nil } && mayRun($0.spec.id)
+            [.queued, .downloading].contains($0.state) && $0.spec.usesEngine && mayRun($0.spec.id)
         }
     }
 
