@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use host::{Held, Host, Profile};
 
@@ -158,8 +158,17 @@ pub extern "C" fn aio_engine_stop() -> bool {
     };
     quiet.store(true, Ordering::Release);
     // Its worker quits with its last handle, which a download still waiting has too until it's let go.
-    for key in waiting.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-        host.release(key);
+    // More than once, as one can still be about to ask.
+    let since = Instant::now();
+    loop {
+        let keys = waiting.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if keys.is_empty() || since.elapsed() >= STOPPING {
+            break;
+        }
+        for key in &keys {
+            host.release(key);
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
     drop(host);
     if !stopped.wait(STOPPING) {

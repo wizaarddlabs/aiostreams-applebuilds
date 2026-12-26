@@ -40,7 +40,7 @@ final class EngineHost {
     var playsAway: () -> Bool = { false }
     /// Whether a download through it goes on with the app off the screen, under iOS's progress card.
     var downloadsAway: () -> Bool = { false }
-    /// Hears whether downloads may go through it now (`mayHold`). At false it lets go of those that do.
+    /// Hears that downloads may go through it (`mayHold`), or at false that those that do must let go.
     var holding: (Bool) -> Void = { _ in }
 
     /// A stream the page has open.
@@ -60,6 +60,8 @@ final class EngineHost {
     private var streams: [String: Stream] = [:]
     private var settings: String?
     private var running = false
+    /// It runs with settings from before the page's last.
+    private var outdated = false
     /// Counts the hosts, so nothing one said before it stopped is taken for the next one's.
     private var run = 0
     private var needed = true
@@ -86,17 +88,22 @@ final class EngineHost {
         var kept = true
         switch type {
         case "engine-settings":
-            // It takes no other settings, a VPN's among them, while it has a file open.
+            // It takes no other settings, a VPN's among them, while it has a file open: downloads let go of
+            // theirs, and with a stream of the page's open it starts again once that has closed.
             let changes = settings != json
-            if changes, settings != nil { holding(false) }
+            if changes, settings != nil {
+                outdated = running && !streams.isEmpty
+                holding(false)
+            }
             settings = json
-            if changes { DispatchQueue.main.async { MainActor.assumeIsolated { self.holding(self.mayHold) } } }
+            if changes { holdAgain() }
         case "stream-open": if let id { streams[id] = Stream(request: json) }
         case "stream-choose": if let id { streams[id]?.choice = json }
         case "stream-stats": if let id { streams[id]?.stats = json }
         case "stream-close": if let id { streams[id] = nil } else { streams = [:] }
         default: kept = false
         }
+        if outdated, streams.isEmpty { return restart() }
         if running { return push(json) }
         // Nothing to start one for, or it would only end with the app's suspension.
         guard needed, !kept || type == "stream-open", start() else { return }
@@ -119,7 +126,6 @@ final class EngineHost {
         if next {
             stopEnding()
             if !running, !streams.isEmpty { _ = start() }
-            holding(mayHold)
         } else if running, ending == nil {
             let task = UIApplication.shared.beginBackgroundTask(withName: "Keep the stream engine") { [weak self] in
                 self?.end()
@@ -147,7 +153,7 @@ final class EngineHost {
     /// Whether a download may go through it: not before the page has said how it's to connect, through a VPN
     /// for one, nor in an app iOS started in the background, which it would only suspend again.
     var mayHold: Bool {
-        Self.available && needed && settings != nil
+        Self.available && needed && !outdated && settings != nil
             && (UIApplication.shared.applicationState != .background || playsAway() || downloadsAway())
     }
 
@@ -155,7 +161,7 @@ final class EngineHost {
     /// to read it at, once it can be. It stays open until `release`, or until the engine stops.
     func hold(_ key: String, _ release: String) async throws -> URL {
         #if canImport(AIOStreamsEngine)
-        guard mayHold, running || start() else { throw Failure(message: "The stream engine isn't running") }
+        guard settings != nil, !outdated, running || (mayHold && start()) else { throw Failure(message: "The stream engine isn't running") }
         let answer: String? = await withCheckedContinuation { answered in
             // After the start and the settings, and then off that queue, as it waits for the file.
             queue.async {
@@ -190,6 +196,27 @@ final class EngineHost {
         var errorDescription: String? { message }
     }
 
+    /// Stops it, for the next stream or download to start it with the settings it has now.
+    private func restart() {
+        AppLog.info("engine", "stopped for its new settings")
+        holding(false)
+        running = false
+        outdated = false
+        run += 1
+        #if canImport(AIOStreamsEngine)
+        queue.async { _ = aio_engine_stop() }
+        #endif
+        holdAgain()
+    }
+
+    /// The app is in front: only now does iOS say so, and grant a progress card.
+    func inFront() { if mayHold { holding(true) } }
+
+    /// Once what is being done to it is done.
+    private func holdAgain() {
+        DispatchQueue.main.async { MainActor.assumeIsolated { if self.mayHold { self.holding(true) } } }
+    }
+
     private func stopEnding() {
         guard let ending else { return }
         self.ending = nil
@@ -203,6 +230,7 @@ final class EngineHost {
         ending.timer.invalidate()
         holding(false)
         running = false
+        outdated = false
         run += 1
         for id in streams.keys { streams[id]?.current = nil }
         AppLog.info("engine", "stopped with the app away, \(streams.count) streams open")

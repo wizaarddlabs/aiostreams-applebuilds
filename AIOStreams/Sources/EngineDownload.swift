@@ -20,6 +20,7 @@ final class EngineDownload {
             var failure: String?
             do {
                 if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+                try Task.checkCancellation()
                 let url = try await EngineHost.shared.hold(key, release)
                 try Task.checkCancellation()
                 for try await (bytes, total) in try PartialFetch.start(url, to: part) {
@@ -29,9 +30,10 @@ final class EngineDownload {
             } catch {
                 failure = error.localizedDescription
             }
+            // Again after a stop, whose own can come before the engine has opened it.
+            EngineHost.shared.release(key)
             // Stopped: the stream ends then as if the file were whole.
             guard !Task.isCancelled else { return }
-            EngineHost.shared.release(key)
             ended(failure)
         }
     }

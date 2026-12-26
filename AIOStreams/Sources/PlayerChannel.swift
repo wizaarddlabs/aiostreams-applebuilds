@@ -351,6 +351,7 @@ final class PlayerChannel {
             .sink { [weak self] _ in
                 self?.cameBack()
                 self?.readOutput()
+                EngineHost.shared.inFront()
             }
             .store(in: &bag)
         engine.$state
