@@ -315,6 +315,8 @@ final class AetherPlayer {
         // The app plays no other sound, so the session goes when playback does; otherwise a
         // receiver can keep repeating the last Atmos frame after the player is gone.
         engine.deactivatesAudioSessionOnStop = true
+        // An MKV's own subtitles are drawn from what the engine reads for the video.
+        applySubtitleReach()
         // A video paused on the way to the Home screen (the app pauses it as it goes to the background) keeps its session
         // through the background, so coming back doesn't open it again (`becameActive`). It doesn't play in the
         // background. Where tvOS took the decoder all the same, the engine says so (`needsForegroundVideoRestore`)
@@ -1048,6 +1050,19 @@ final class AetherPlayer {
     /// subtitles (`applyRest`, `start`).
     private var subtitleDelaySeconds = 0.0
 
+    /**
+     * How far from the video the subtitles are shown, for the engine. Told that they can come early, it reads
+     * the file a second time to have them, which on a remote MKV is the whole video again; at 0 it takes them
+     * from the video's own read, minutes ahead of the picture. Only a delay past what that has decoded, 15 s
+     * for Blu-ray's pictures, needs the second read. A later one needs only what was kept.
+     */
+    private func applySubtitleReach() {
+        let delay = subtitleDelaySeconds
+        let early = delay < -10 ? min(5 - delay, 60) : 0, late = max(60, delay + 5)
+        if engine.maximumSubtitleAdvanceSeconds != early { engine.maximumSubtitleAdvanceSeconds = early }
+        if engine.maximumSubtitleDelaySeconds != late { engine.maximumSubtitleDelaySeconds = late }
+    }
+
     /// The speed the page asked for, up to what the engine plays at; 0 while the video doesn't play.
     private func applySubtitleRate() {
         subtitles.setPlaying(rate: subtitlesPlaying ? min(speed, Double(engine.maxSupportedRate)) : 0)
@@ -1438,6 +1453,7 @@ final class AetherPlayer {
         if let delay = change.subtitleDelayMs {
             subtitles.delay = delay / 1000
             subtitleDelaySeconds = delay / 1000
+            applySubtitleReach()
             // The software player's picture-in-picture frames carry the subtitles composited into them by
             // the engine, which takes the delay itself; AVPlayer's own renditions can't be moved. A negative
             // delay (an advance) makes the engine read subtitles ahead on a second connection to the source,

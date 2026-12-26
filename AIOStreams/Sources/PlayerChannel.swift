@@ -272,11 +272,49 @@ final class PlayerChannel {
         nowPlaying.onKey = { [weak self] key in self?.send(["type": "media-key", "key": key]) }
         observe()
         overlay.page.send = send
+        // An MKV's own subtitles are drawn from what the engine reads for the video (`applySubtitleReach`).
+        applySubtitleReach(0)
+        // Another app's music or podcast goes on once the video stops. Nothing else in the app plays sound.
+        engine.deactivatesAudioSessionOnStop = true
         EngineHost.shared.playsAway = { [weak self] in self?.playsAway == true }
         EngineHost.shared.moved = { [weak self] address in self?.streamMoved(address) }
         NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .sink { _ in EngineHost.shared.setNeeded(true) }
             .store(in: &bag)
+        // The engine loses a subtitle picked while it opens the file again, as it does to change the audio.
+        engine.$state.map { $0 == .loading }.removeDuplicates().filter { !$0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.keepSubtitle() }
+            .store(in: &bag)
+    }
+
+    /**
+     * How far from the video the subtitles are shown, for the engine. Told that they can come early, it reads
+     * the file a second time to have them, which on a remote MKV is the whole video again; at 0 it takes them
+     * from the video's own read, minutes ahead of the picture. Only a delay past what that has decoded, 15 s
+     * for Blu-ray's pictures, needs the second read. A later one needs only what was kept.
+     */
+    private func applySubtitleReach(_ delay: Double) {
+        let early = delay < -10 ? min(5 - delay, 60) : 0, late = max(60, delay + 5)
+        if engine.maximumSubtitleAdvanceSeconds != early { engine.maximumSubtitleAdvanceSeconds = early }
+        if engine.maximumSubtitleDelaySeconds != late { engine.maximumSubtitleDelaySeconds = late }
+    }
+
+    /// The page's subtitle pick again, where a load of the engine's own dropped it.
+    private func keepSubtitle() {
+        guard loadedURL != nil, !ended, loadedThisLoad, !restoringPicks else { return }
+        switch pageSubtitle {
+        case .track(let id)?:
+            let index = engineSubtitleID(id)
+            guard engine.activeSubtitleTrackIndex != index,
+                  engine.subtitleTracks.contains(where: { $0.id == index }) else { return }
+            AppLog.info("player", "subtitle \(id) picked again, dropped as the file was opened again")
+            engine.selectSubtitleTrack(index: index)
+        case .off?:
+            if engine.activeSubtitleTrackIndex != nil { engine.clearSubtitle() }
+        case nil:
+            break
+        }
     }
 
     // MARK: - From the engine
@@ -1768,6 +1806,7 @@ final class PlayerChannel {
         }
         if let delay = JSON.number(message["subtitleDelayMs"]) {
             overlay.delay = delay / 1000
+            applySubtitleReach(delay / 1000)
         }
         if !echo.isEmpty { state(echo) }
     }
