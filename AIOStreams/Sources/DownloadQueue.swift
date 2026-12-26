@@ -86,6 +86,11 @@ final class DownloadQueue: NSObject {
     /// it starts over by itself rather than show as failed.
     private var rewrittenResume: Set<String> = []
     private static let systemCancelLimit = 3
+    /// Tries again made by itself, by download, since it last got further than before; and how far that was.
+    private var tries: [String: Int] = [:]
+    private var furthest: [String: Int64] = [:]
+    /// Transfers going on from resume data, until the video's bytes arrive.
+    private var resumed: Set<String> = []
     /// A transfer's own failure (an HTTP error, a file that would not move), noted by the delegate
     /// before its completion arrives; locked, as the two callbacks reach the queue in either order.
     private nonisolated let failures = Failures()
@@ -264,6 +269,7 @@ final class DownloadQueue: NSObject {
 
     private func change(_ id: String, from: Set<State>, to state: State) {
         guard let i = index(id), from.contains(saved.jobs[i].state) else { return }
+        forgetTries(id)
         saved.jobs[i].state = state
         saved.jobs[i].error = nil
         changed()
@@ -297,6 +303,7 @@ final class DownloadQueue: NSObject {
         let job = saved.jobs.remove(at: i)
         awaitingResume.remove(id)
         stop(id, keepingResume: false)
+        forgetTries(id)
         try? FileManager.default.removeItem(at: resumeFile(id))
         saved.cellular.removeAll { $0 == id }
         if files { deleteFiles(of: job) }
@@ -399,10 +406,7 @@ final class DownloadQueue: NSObject {
             var request = URLRequest(url: url)
             for (name, value) in file.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
             do {
-                let (data, response) = try await session.data(for: request)
-                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                    throw DownloadPlaces.Refused(message: "HTTP \(http.statusCode)")
-                }
+                let data = try await fetchExtra(request, session: session)
                 try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: target, options: .atomic)
             } catch {
@@ -411,16 +415,62 @@ final class DownloadQueue: NSObject {
         }
     }
 
+    /// Asked for up to three times, where what went wrong may pass (`DownloadRetry`).
+    private nonisolated static func fetchExtra(_ request: URLRequest, session: URLSession) async throws -> Data {
+        for tried in 0... {
+            let failure: Error, mayPass: Bool
+            do {
+                let (data, response) = try await session.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+                if (200..<300).contains(status) { return data }
+                failure = DownloadPlaces.Refused(message: "HTTP \(status)")
+                mayPass = DownloadRetry.mayPass(status: status, resumed: false)
+            } catch {
+                failure = error
+                let code = (error as NSError).domain == NSURLErrorDomain ? (error as NSError).code : 0
+                mayPass = code != NSURLErrorCancelled && DownloadRetry.mayPass(code: code)
+            }
+            guard mayPass, tried < DownloadRetry.extraWaits.count else { throw failure }
+            try await Task.sleep(nanoseconds: UInt64(DownloadRetry.extraWaits[tried] * 1_000_000_000))
+        }
+        throw CancellationError()
+    }
+
     private func videos(_ id: String) -> [SpecFile] {
         index(id).map { saved.jobs[$0].spec.files.filter { $0.kind == "video" } } ?? []
     }
 
-    private func startVideo(_ id: String, index position: Int) {
+    /**
+     * Tries a download that failed again by itself, up to five times, each after a longer wait, where the
+     * failure may pass (`DownloadRetry`); it shows as failed only after that. iOS holds the wait, so it goes
+     * on with the app away, and the download goes on as downloading, from its resume data where it has some.
+     */
+    private func triesAgain(_ id: String, after message: String, mayPass: Bool) -> Bool {
+        let tried = tries[id] ?? 0
+        guard mayPass, let wait = DownloadRetry.wait(after: tried),
+              let i = index(id), saved.jobs[i].state == .downloading else { return false }
+        tries[id] = tried + 1
+        running[id] = nil
+        speeds[id] = nil
+        AppLog.warn("downloads", "download \(id): \(message); trying again in \(Int(wait)) s (\(tried + 1) of \(DownloadRetry.waits.count))")
+        startVideo(id, index: 0, after: wait)
+        save()
+        return true
+    }
+
+    /// Asked for by the person, or done with: its tries start over.
+    private func forgetTries(_ id: String) {
+        tries[id] = nil
+        furthest[id] = nil
+        resumed.remove(id)
+    }
+
+    private func startVideo(_ id: String, index position: Int, after wait: TimeInterval = 0) {
         let files = videos(id)
         guard position < files.count else { return finishJob(id) }
         let file = files[position]
         guard let target = try? DownloadPlaces.place(folder, file.path) else { return fail(id, "bad file name") }
-        if FileManager.default.fileExists(atPath: target.path) { return startVideo(id, index: position + 1) }
+        if FileManager.default.fileExists(atPath: target.path) { return startVideo(id, index: position + 1, after: wait) }
         guard let url = URL(string: file.url) else { return fail(id, "bad address") }
         var request = URLRequest(url: url)
         for (name, value) in file.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
@@ -429,6 +479,7 @@ final class DownloadQueue: NSObject {
         request.allowsCellularAccess = cellular
         request.allowsConstrainedNetworkAccess = cellular
         let task: URLSessionDownloadTask
+        resumed.remove(id)
         if let data = try? Data(contentsOf: resumeFile(id)) {
             try? FileManager.default.removeItem(at: resumeFile(id))
             // Resume data carries the request it was made with, mobile data rule included, and a task made
@@ -441,11 +492,13 @@ final class DownloadQueue: NSObject {
             if before == nil || before == cellular {
                 AppLog.info("downloads", "download \(id): resuming from \(Self.resumeOffset(data).map { "\($0)" } ?? "?") bytes in, "
                     + "same mobile data rule (\(before.map { $0 ? "allowed" : "not allowed" } ?? "not kept"))")
+                resumed.insert(id)
                 task = session.downloadTask(withResumeData: data)
             } else if let ruled = Self.resumeData(data, cellular: cellular) {
                 AppLog.info("downloads", "download \(id): resuming from \(Self.resumeOffset(data).map { "\($0)" } ?? "?") bytes in, "
                     + "mobile data \(cellular ? "allowed" : "not allowed")")
                 rewrittenResume.insert(id)
+                resumed.insert(id)
                 task = session.downloadTask(withResumeData: ruled)
             } else {
                 AppLog.warn("downloads", "download \(id): couldn't set the mobile data rule in its resume data; starting over")
@@ -457,6 +510,7 @@ final class DownloadQueue: NSObject {
         }
         if let i = index(id) { saved.jobs[i].startedCellular = cellular }
         task.taskDescription = "\(id)#\(position)"
+        if wait > 0 { task.earliestBeginDate = Date().addingTimeInterval(wait) }
         running[id] = task
         task.resume()
     }
@@ -839,6 +893,7 @@ final class DownloadQueue: NSObject {
 
     private func finishJob(_ id: String) {
         running[id] = nil
+        forgetTries(id)
         let pending = extras.removeValue(forKey: id)
         Task { @MainActor in
             await pending?.value
@@ -858,6 +913,7 @@ final class DownloadQueue: NSObject {
 
     private func fail(_ id: String, _ message: String) {
         running[id] = nil
+        forgetTries(id)
         extras.removeValue(forKey: id)?.cancel()
         speeds[id] = nil
         guard let i = index(id) else { return changed() }
@@ -872,7 +928,13 @@ final class DownloadQueue: NSObject {
         guard let i = index(id), saved.jobs[i].state == .downloading else { return }
         systemCancels[id] = nil
         rewrittenResume.remove(id)
+        resumed.remove(id)
         saved.jobs[i].bytes = saved.jobs[i].finished + written
+        // Further than it had got, not only what a server that can't resume sends again.
+        if saved.jobs[i].bytes > furthest[id] ?? 0 {
+            furthest[id] = saved.jobs[i].bytes
+            tries[id] = nil
+        }
         if expected > 0 { saved.jobs[i].total = saved.jobs[i].finished + expected }
     }
 
@@ -1008,6 +1070,8 @@ extension DownloadQueue: URLSessionDownloadDelegate {
                                 didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                                 totalBytesExpectedToWrite: Int64) {
         guard let (id, _) = Self.parse(downloadTask.taskDescription) else { return }
+        // An error's own page isn't the video coming.
+        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return }
         Task { @MainActor in self.progress(id, written: totalBytesWritten, expected: totalBytesExpectedToWrite) }
     }
 
@@ -1016,7 +1080,7 @@ extension DownloadQueue: URLSessionDownloadDelegate {
         guard let (id, position) = Self.parse(downloadTask.taskDescription) else { return }
         // The file goes when this returns, so it moves out of the way here, before the hop to the queue.
         if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            failures.set(downloadTask.taskIdentifier, "HTTP \(http.statusCode)")
+            failures.set(downloadTask.taskIdentifier, "HTTP \(http.statusCode)", status: http.statusCode)
             return
         }
         let staged = incoming.appendingPathComponent("\(id)-\(position).download")
@@ -1076,9 +1140,10 @@ extension DownloadQueue: URLSessionDownloadDelegate {
                 return
             }
             if let failure {
-                self.fail(id, failure)
+                let mayPass = failure.status.map { DownloadRetry.mayPass(status: $0, resumed: self.resumed.contains(id)) } ?? false
+                if !self.triesAgain(id, after: failure.message, mayPass: mayPass) { self.fail(id, failure.message) }
             } else if let message {
-                self.fail(id, message)
+                if !self.triesAgain(id, after: message, mayPass: DownloadRetry.mayPass(code: code)) { self.fail(id, message) }
             }
         }
     }
@@ -1101,14 +1166,15 @@ extension DownloadQueue: URLSessionDownloadDelegate {
 /// Failures by task, shared between the delegate's queue and the queue's actor.
 final class Failures: @unchecked Sendable {
     private let lock = NSLock()
-    private var byTask: [Int: String] = [:]
+    /// `status` for one that is a server's answer.
+    private var byTask: [Int: (message: String, status: Int?)] = [:]
 
-    func set(_ task: Int, _ message: String) {
+    func set(_ task: Int, _ message: String, status: Int? = nil) {
         lock.lock(); defer { lock.unlock() }
-        byTask[task] = message
+        byTask[task] = (message, status)
     }
 
-    func take(_ task: Int) -> String? {
+    func take(_ task: Int) -> (message: String, status: Int?)? {
         lock.lock(); defer { lock.unlock() }
         return byTask.removeValue(forKey: task)
     }
