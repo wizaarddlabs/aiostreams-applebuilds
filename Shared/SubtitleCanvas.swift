@@ -6,8 +6,6 @@ import CoreGraphics
  * coded pixels, which a DVD's 720x576 shown at 16:9 stretches, so it's stretched with them, as the engine's
  * `SubtitleImage.canvasSize` asks; by its width alone, a DVD's subtitles came out up to 42% too tall. One with the
  * shape of the picture on screen covers it, and so does none.
- *
- * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 enum SubtitleCanvas {
     /// - Parameters:

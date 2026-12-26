@@ -7,8 +7,6 @@ import Foundation
  * same order. The links only play from the address that asked, so the app
  * resolves them itself rather than the page. The iPhone app's was ported from the
  * 9pbpsvr6f9-alt/aiostreams-ios fork.
- *
- * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 enum YouTube {
     /// A trailer's stream, and the language its default audio track is in, where YouTube says so (`en-US.4` gives

@@ -15,8 +15,6 @@ import Foundation
  *
  * The start is in the server's own time zone, which the address doesn't name. Minutes are added to it as
  * they stand, which is right but across a change of the clocks in that zone, an hour a year.
- *
- * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 struct Timeshift: Equatable {
     /// The programme's length in seconds: the minutes the address asks for, which is what the panel sends, or where

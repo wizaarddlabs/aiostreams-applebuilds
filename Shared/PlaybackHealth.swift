@@ -14,8 +14,6 @@ import Foundation
  * - The picture fell behind: the buffer stays full while dropped frames climb.
  *
  * Fed the engine's 1 Hz telemetry; covers one file, from its load.
- *
- * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 struct PlaybackHealth {
     /// How far back the recent figures look.

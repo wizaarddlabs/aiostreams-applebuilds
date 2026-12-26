@@ -100,7 +100,7 @@ To run it from Xcode instead, run `scripts/build-web.sh`, then `xcodegen generat
 
 ## Apple TV
 
-The Apple TV app is mickey2266's [AIOStreamsTVOS](https://github.com/mickey2266/AIOStreamsTVOS), in `AIOStreamsTVOS/`: the AIOStreams web app on tvOS, with its own patches (`AIOStreamsTVOS/patches/web`), its own build of the torrent and usenet engine, and AetherEngine. Its README explains how it works. The iPhone app builds the files that both apps need from there too; `project.yml` lists them. The `Build IPA` workflow builds it as `AIOStreams-tvOS.ipa`, as the same version as the iPhone app, under this repository's bundle identifier (`io.github.aiostreams-ios.tv`), so the earlier Apple TV app updates in place to it.
+The Apple TV app is mickey2266's [AIOStreamsTVOS](https://github.com/mickey2266/AIOStreamsTVOS), in `AIOStreamsTVOS/`: the AIOStreams web app on tvOS, with its own patches (`AIOStreamsTVOS/patches/web`), its own build of the torrent and usenet engine, and AetherEngine. Its README explains how it works. `Shared/` holds the Swift files both apps are built with; anything put there goes into both. The `Build IPA` workflow builds it as `AIOStreams-tvOS.ipa`, as the same version as the iPhone app, under this repository's bundle identifier (`io.github.aiostreams-ios.tv`), so the earlier Apple TV app updates in place to it.
 
 ## Not done yet
 

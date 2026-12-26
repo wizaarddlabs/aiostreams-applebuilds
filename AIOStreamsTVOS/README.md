@@ -485,7 +485,7 @@ keep the disc's look and place, drawn 20% under the disc's size at Normal and sc
 page's subtitle size, which the player's controls step too.
 
 ASS and SSA are drawn by the renderer in the page, which has libass of its own, as upstream's Apple TV app has them
-(`App/Player/PageASS.swift` and `patches/web/0195-tvos-the-renderer-draws-ass-subtitles.patch`; the iPhone and iPad app
+(`PageASS.swift` in the repository's `Shared` and `patches/web/0195-tvos-the-renderer-draws-ass-subtitles.patch`; the iPhone and iPad app
 builds the same file). It draws ahead of the video, at its frames, and has the graphics chip put the letters together,
 which heavy typesetting at 4K is slow without. The app reads the lines and says when, where and how bright: they go over
 with a number each, as many files number every line 0 and the renderer's libass takes a second one for a repeat, and the
@@ -543,7 +543,7 @@ Android app also takes a `.sub`, which the app doesn't, so the page doesn't offe
 ### Trailers
 
 YouTube trailers play in the player. The app asks YouTube's player API for the video's stream, as
-AIOStreams' desktop and Android apps do (`App/Player/YouTube.swift`). Where YouTube gives none,
+AIOStreams' desktop and Android apps do (`YouTube.swift` in the repository's `Shared`). Where YouTube gives none,
 the page opens the trailer's link, which goes to the YouTube app if it's installed.
 
 Trailers can also **play by themselves** in a card you rest on, the hero and title pages (Settings →
@@ -1073,12 +1073,13 @@ the page.
 | -------------- | ---------------------------------------------------------------------- |
 | `App/Web`      | The renderer's view, the bridge, the copy of the page's storage        |
 | `App/Bridge`   | JSON helpers                                                           |
-| `App/Player`   | AetherEngine, the audio session, the player messages, subtitles, seek-bar thumbnails, Now Playing and remote commands, YouTube trailers |
+| `App/Player`   | AetherEngine, the audio session, the player messages, subtitles, seek-bar thumbnails, Now Playing and remote commands |
 | `App/Input`    | The keyboard for the app menu's test video link                        |
 | `App/Fonts`    | Comic Neue and Dancing Script (SIL Open Font License), for the page's Casual and Cursive subtitle fonts, which tvOS doesn't have |
 | `App/Support`  | Identity, folders, the mpv.conf note, the app menu, the app's own answers, the Top Shelf list |
 | `TopShelf`     | The Top Shelf extension: Continue Watching and Next Up                 |
 | `Shared`       | What the app and the extension both read: the saved list               |
+| `../Shared`    | In the repository's root: what this app and the iPhone and iPad app are both built with (the subtitle index and first choice, picture subtitles' place, AVPlayer's captions, ASS handed to the page, live stream and catch-up addresses, playback health, YouTube trailers, licence texts) |
 | `Engine`       | AIOStreams' torrent and usenet engine (its `host` crate at the release in `pins.env`, with `Engine/patches/` applied) behind C functions, in Rust |
 | `Packages`     | `AetherHost`: AetherEngine at a pinned commit, for the app to link; `AIOEngine`: the engine's build and its Swift side |
 | `scripts`      | Building the web app into `WebBuild` and the engine into `Packages/AIOEngine` (both git-ignored); the engine's crates for the Licences list; adding a release to the sideloading source |

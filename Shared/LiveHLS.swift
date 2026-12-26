@@ -19,8 +19,6 @@ import Foundation
  * playlists as `video/mp2t` or `application/octet-stream`. A media playlist is
  * live without `#EXT-X-ENDLIST`; a master playlist is judged by its first
  * variant.
- *
- * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 enum LiveHLS {
     struct Verdict {

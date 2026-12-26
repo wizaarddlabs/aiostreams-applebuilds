@@ -88,6 +88,6 @@ done
 # the checkout had changes not yet committed.
 {
   git -C "$here" log -1 --format='%h %s' 2>/dev/null || echo unknown
-  if [ -n "$(git -C "$here" status --porcelain -- App Shared TopShelf patches 2>/dev/null)" ]; then echo "changed"; fi
+  if [ -n "$(git -C "$here" status --porcelain -- App Shared ../Shared TopShelf patches 2>/dev/null)" ]; then echo "changed"; fi
 } > "$out/app-commit.txt"
 echo "Copied the web app into WebBuild ($(head -n 1 "$out/aiostreams-commit.txt" 2>/dev/null || echo 'unknown commit'), ${#applied[@]} patches)"

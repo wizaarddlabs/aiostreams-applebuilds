@@ -15,8 +15,6 @@ enum SubtitleMode: String {
  * in its `lib/playback/track-picks.ts`, `subtitleType` and `preferredSubtitle` in `lib/subtitles/tracks.ts`). The page
  * chooses again as it hears the video loaded, but tracks listed after that, as those of a stream AVPlayer reads itself
  * often are, are the app's to choose from alone.
- *
- * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 enum SubtitleChoice {
     /**

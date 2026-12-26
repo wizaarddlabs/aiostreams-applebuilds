@@ -7,8 +7,6 @@ import QuartzCore
  * chip and at the video's own frames, and is what upstream's Apple app draws them with. The app reads the lines with
  * the video, and hands them, the track's header, its fonts and the subtitles' clock over (`lib/hosts/shell/page-ass.ts`
  * in the page). The overlay says when: it draws them itself where the page can't.
- *
- * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 @MainActor
 final class PageASS {

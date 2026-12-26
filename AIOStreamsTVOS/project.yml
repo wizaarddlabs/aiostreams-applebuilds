@@ -37,6 +37,8 @@ targets:
           - AIOStreamsTV.entitlements
       # What the app and the Top Shelf extension both read.
       - path: Shared
+      # What this app and the iPhone and iPad app are both built with, from the repository's root.
+      - path: ../Shared
       # The web app's standalone build, from scripts/fetch-web.sh. Kept outside App:
       # macOS ignores case in names, so App/web would be the same folder as App/Web.
       - path: WebBuild

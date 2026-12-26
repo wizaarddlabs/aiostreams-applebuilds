@@ -5,8 +5,6 @@ import Foundation
 /// forms whose brace or backslash went missing too (`\an8}`, `an8}` at a line's start), and `\N`
 /// and `\h` become a line break and a space. The last `\anN` is where the line asks to sit (1
 /// bottom left to 9 top right). A backslash can come as the full-width `＼`.
-///
-/// Built into both apps from here (the iPhone and iPad app's project.yml lists it).
 enum SubtitleTags {
     private static let tags = try! NSRegularExpression(pattern:
         #"\{[^{}]*[\\＼][^{}]*\}|\{?[\\＼]+(?:an?\d+|pos\([^)]*\)|move\([^)]*\)|[ibus][01]|fad?e?\([^)]*\))\}?|(?:^|(?<=\s))\{?an\d\}"#)
