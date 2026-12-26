@@ -19,7 +19,8 @@ enum SubtitleMode: String {
 struct LoadRequest {
     let url: String
     let headers: [String: String]
-    let startMs: Double
+    /// Moved by a seek made before the engine has the load (`AetherPlayer.checkingLive`).
+    var startMs: Double
     /// Plays after the current file rather than in its place.
     let append: Bool
     let audioLanguages: [String]

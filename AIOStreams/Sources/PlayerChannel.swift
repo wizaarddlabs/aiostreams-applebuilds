@@ -112,7 +112,8 @@ final class PlayerChannel {
     /// Whether the address about to load is a live playlist is being asked (`LiveHLS`): what the engine says
     /// meanwhile is still the last video's.
     private var askingLive = false
-    /// Where the page seeked to meanwhile, in seconds: the engine has nothing loading to keep it for.
+    /// Where the page seeked to meanwhile, in seconds, as the engine has nothing loading to keep it for; and as a
+    /// catch-up first loads, which refuses it where it can only be read straight through.
     private var askedStart: Double?
     /// The app's own pause and play of a channel that started frozen is under way (`nudgeFrozenLiveStart`),
     /// which the page isn't told of.
@@ -847,6 +848,7 @@ final class PlayerChannel {
             return state(["positionMs": JSON.finite(seconds * 1000)])
         }
         guard archive != nil, lastLoad != nil, !engine.isLive, readsStraight else {
+            if archive != nil, !loadedThisLoad { askedStart = max(seconds, 0) }
             Task { await engine.seek(to: seconds, exact: exact) }
             return
         }
@@ -1939,11 +1941,12 @@ final class PlayerChannel {
                 self.applyTransport()
                 self.loadedThisLoad = true
                 // A catch-up the engine found it can only read straight through, which can't start partway:
-                // its archive from the minute the page asked to start at, landing on it.
-                if !reopen, !sequential, self.foundStraight, self.archive != nil, startMs / 1000 > 1,
-                   self.engine.currentTime + 1 < startMs / 1000 {
-                    AppLog.info("player", "catch-up: read straight through from its start; its archive from \(Int(startMs / 1000))s instead")
-                    self.reopenArchive(at: startMs / 1000)
+                // its archive from the minute the page asked to start at, or has seeked to, landing on it.
+                let wanted = self.askedStart ?? startMs / 1000
+                if !reopen, !sequential, self.foundStraight, self.archive != nil, wanted > 1,
+                   self.engine.currentTime + 1 < wanted {
+                    AppLog.info("player", "catch-up: read straight through from its start; its archive from \(Int(wanted))s instead")
+                    self.reopenArchive(at: wanted)
                     return
                 }
                 if reopen { self.restorePicks() } else { self.pickSubtitle() }

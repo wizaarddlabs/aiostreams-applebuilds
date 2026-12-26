@@ -85,6 +85,8 @@ final class AetherPlayer {
     private var health = PlaybackHealth()
     /// The source connection the file opened with, which a change in the menu leaves as it is.
     private var openedHeld = false
+    /// Whether the address about to load is a live playlist is being asked (`LiveHLS`).
+    private var checkingLive = false
     /// The file is loading, or playing, again as live after AVPlayer gave up on it (`failed`), so it isn't again.
     private var reloadedAsLive = false
     /**
@@ -536,6 +538,7 @@ final class AetherPlayer {
         // is asked, alongside the audio session's activation rather than after it.
         let declaredLive = asLive || onAVPlayer || request.live
         let checks = !declaredLive && !request.isTrailer && LiveHLS.mayBePlaylist(url)
+        checkingLive = checks
         let waitsForSession = primes
         loading = Task { [weak self] in
             async let checked: LiveHLS.Verdict? = checks ? LiveHLS.check(url, headers: request.headers) : nil
@@ -561,6 +564,7 @@ final class AetherPlayer {
             var live = declaredLive
             if let verdict = await checked {
                 guard generation == self.generation else { return }
+                self.checkingLive = false
                 live = verdict.live
                 // The load waited for it, so its time is the start's too.
                 self.markStart("live check done")
@@ -569,6 +573,8 @@ final class AetherPlayer {
                 EngineLogBook.note("[player] live: the page says so (\(Self.shortened(url)))")
             }
             guard generation == self.generation else { return }
+            // From where the page has seeked to meanwhile, if it has.
+            let request = self.current ?? request
             if asLive { EngineLogBook.note("[player] loading again as live (\(Self.shortened(url)))") }
             if onAVPlayer { EngineLogBook.note("[player] loading the live channel again on AVPlayer (\(Self.shortened(url)))") }
             do {
@@ -583,7 +589,7 @@ final class AetherPlayer {
                 )
                 guard generation == self.generation else { return }
                 self.loadedAt = ProcessInfo.processInfo.systemUptime
-                self.loaded(request)
+                self.loaded(self.current ?? request)
             } catch is CancellationError {
                 // Another load took its place.
             } catch {
@@ -1810,6 +1816,13 @@ final class AetherPlayer {
            recoveryWait != nil || (!ended && loadedAt == nil && reloadedSequentially) {
             return start(request, sequential: true, at: seconds, reopen: true)
         }
+        // Whether it's live is being asked: the engine has nothing loading to keep the seek for, so it starts there.
+        if checkingLive {
+            current?.startMs = seconds * 1000
+            shownSeconds = seconds
+            listener?.playerState(["positionMs": seconds * 1000])
+            return
+        }
         // Catch-up from an Xtream archive read straight through: the engine seeks inside what the read holds,
         // and refuses the rest (`seekEvent`), which, as anything before where its address starts, the archive
         // is asked for again from.
@@ -1827,6 +1840,9 @@ final class AetherPlayer {
             }
             return
         }
+        // As a catch-up first loads, which refuses it where it can only be read straight through: it's asked for
+        // from there then (`loaded`).
+        if request.archive != nil, loadedAt == nil { current?.startMs = seconds * 1000 }
         // A live channel's seek lands inside its rewind window, which the engine keeps it to.
         Task { [weak self] in await self?.engine.seek(to: seconds, exact: exact) }
     }
