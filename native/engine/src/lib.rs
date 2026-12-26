@@ -1,9 +1,14 @@
 //! The engine host behind C functions for Swift, as upstream's Android app has it behind JNI
 //! (packages/android/natives/rust/src/engine_host.rs). The page's stream messages go in as
 //! JSON; the host's answers come back as JSON through the callback.
+//!
+//! A panic unwinding out of an `extern "C"` function ends the app, so each one here runs its body
+//! under `guarded` and answers as if it failed instead. One on the engine's own threads ends only
+//! that thread. The hook `aio_engine_set_logger` installs logs either. As the Apple TV app's has it.
 
 use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -90,17 +95,65 @@ fn text(ptr: *const c_char) -> Option<String> {
     unsafe { CStr::from_ptr(ptr) }.to_str().ok().map(str::to_owned)
 }
 
+/// `body`'s answer, or `failed` if it panicked.
+fn guarded<T>(failed: T, body: impl FnOnce() -> T) -> T {
+    panic::catch_unwind(AssertUnwindSafe(body)).unwrap_or(failed)
+}
+
 /// The engine's release, to free with `aio_engine_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn aio_engine_version() -> *mut c_char {
     CString::new(host::VERSION).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// Gets a log line, valid only during the call, on one of the engine's threads.
+pub type OnLine = extern "C" fn(line: *const c_char);
+
+/// Sends the engine's log lines at Info and above to `on_line`, as "LEVEL target: message", panics
+/// included, which otherwise go to a standard error nobody reads. Once per process; false when a
+/// logger was already set.
+#[unsafe(no_mangle)]
+pub extern "C" fn aio_engine_set_logger(on_line: OnLine) -> bool {
+    struct Logger(OnLine);
+    impl log::Log for Logger {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() <= log::Level::Info
+        }
+        fn log(&self, record: &log::Record) {
+            if !self.enabled(record.metadata()) {
+                return;
+            }
+            let line = format!("{} {}: {}", record.level(), record.target(), record.args());
+            if let Ok(line) = CString::new(line.replace('\0', "")) {
+                (self.0)(line.as_ptr());
+            }
+        }
+        fn flush(&self) {}
+    }
+    guarded(false, || {
+        let set = log::set_boxed_logger(Box::new(Logger(on_line))).is_ok();
+        if set {
+            log::set_max_level(log::LevelFilter::Info);
+            panic::set_hook(Box::new(|info| log::error!("panicked: {info}")));
+        }
+        set
+    })
+}
+
 /// Starts the host unless one runs, keeping its state and cache in `dir`, once the one stopped
-/// before it has let go of them. `profile` is `phone`, `tv` or `lite`. True once it runs, false
-/// when it couldn't start. `emit` gets `context` with each message of this host's.
+/// before it has let go of them. `profile` is `phone`, `tv`, `lite` or `desktop`. True once it runs,
+/// false when it couldn't start. `emit` gets `context` with each message of this host's.
 #[unsafe(no_mangle)]
 pub extern "C" fn aio_engine_start(
+    dir: *const c_char,
+    profile: *const c_char,
+    emit: Emit,
+    context: *mut c_void,
+) -> bool {
+    guarded(false, || start(dir, profile, emit, context))
+}
+
+fn start(
     dir: *const c_char,
     profile: *const c_char,
     emit: Emit,
@@ -114,6 +167,7 @@ pub extern "C" fn aio_engine_start(
     let profile = match text(profile).as_deref() {
         Some("tv") => Profile::Tv,
         Some("lite") => Profile::Lite,
+        Some("desktop") => Profile::Desktop,
         _ => Profile::Phone,
     };
     if let Some(stopping) = state.stopping.take() {
@@ -146,6 +200,10 @@ pub extern "C" fn aio_engine_start(
 /// seconds for it to have let go. False when none ran.
 #[unsafe(no_mangle)]
 pub extern "C" fn aio_engine_stop() -> bool {
+    guarded(false, stop)
+}
+
+fn stop() -> bool {
     let mut state = state();
     let Some(Running {
         host,
@@ -180,10 +238,10 @@ pub extern "C" fn aio_engine_stop() -> bool {
 /// A page message as JSON; false when it is none of the host's, or the host isn't running.
 #[unsafe(no_mangle)]
 pub extern "C" fn aio_engine_send(json: *const c_char) -> bool {
-    match (&state().running, text(json)) {
+    guarded(false, || match (&state().running, text(json)) {
         (Some(running), Some(json)) => running.host.send_json(&json),
         _ => false,
-    }
+    })
 }
 
 /// Opens a release's file for a download, under the app's own `key`, and waits up to `timeout_ms` for the
@@ -196,7 +254,10 @@ pub extern "C" fn aio_engine_hold(
     held: *const c_char,
     timeout_ms: u64,
 ) -> *mut c_char {
-    let answer = match hold(text(key), text(held), Duration::from_millis(timeout_ms)) {
+    let held = guarded(Err("the stream engine panicked".into()), || {
+        hold(text(key), text(held), Duration::from_millis(timeout_ms))
+    });
+    let answer = match held {
         Ok(url) => serde_json::json!({ "url": url }),
         Err(error) => serde_json::json!({ "error": error }),
     };
@@ -225,9 +286,11 @@ fn hold(key: Option<String>, held: Option<String>, timeout: Duration) -> Result<
 /// Closes a file `aio_engine_hold` opened, or stops waiting for it.
 #[unsafe(no_mangle)]
 pub extern "C" fn aio_engine_release(key: *const c_char) {
-    if let (Some(running), Some(key)) = (&state().running, text(key)) {
-        running.host.release(&key);
-    }
+    guarded((), || {
+        if let (Some(running), Some(key)) = (&state().running, text(key)) {
+            running.host.release(&key);
+        }
+    })
 }
 
 /// Frees text this library gave out.

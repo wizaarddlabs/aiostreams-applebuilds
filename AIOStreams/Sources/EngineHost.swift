@@ -28,7 +28,7 @@ final class EngineHost {
 
     /// The page messages the engine answers (the engine repo's README, "Inside the AIOStreams apps").
     nonisolated static func handles(_ type: String) -> Bool {
-        type.hasPrefix("stream-") || type.hasPrefix("engine-") || type == "torrent-scrape"
+        type.hasPrefix("stream-") || type.hasPrefix("engine-") || type.hasPrefix("torrent-")
     }
 
     /// Where its answers go, as JSON text: the page through the bridge, or the Apple TV's streams.
@@ -113,6 +113,11 @@ final class EngineHost {
     /// Where the stream the page knows by `address` is now; any other address as it is.
     func current(_ address: String) -> String {
         streams.values.first { $0.address == address }?.current ?? address
+    }
+
+    /// Whether `address`, the page's for a stream or where it is now, is one the engine serves.
+    func serves(_ address: String) -> Bool {
+        streams.values.contains { $0.address == address || $0.current == address }
     }
 
     /// Whether the stream the page knows by `address` has stopped and isn't open again yet.
@@ -244,7 +249,9 @@ final class EngineHost {
 
     private func push(_ json: String) {
         #if canImport(AIOStreamsEngine)
+        let isSettings = json.contains("\"engine-settings\"")
         queue.async {
+            let json = isSettings ? Self.withRoomFor(json) : json
             if !aio_engine_send(json) {
                 AppLog.warn("engine", "a message it doesn't take: \(json.prefix(80))")
             }
@@ -284,35 +291,102 @@ final class EngineHost {
         send(json)
     }
 
-    /// Its memory, peers and upload follow the device (the engine's `Phone` and `Tv` profiles).
+    /**
+     * The page's Keep on disk, capped at a quarter of what the device has free, what the cache already holds
+     * counted as free, as the engine keeps to the size it's given whatever the space. As on the Apple TV
+     * (its `EngineStreams`). Asked again each time the settings go to a host.
+     */
+    private nonisolated static func withRoomFor(_ json: String) -> String {
+        guard var message = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+              message["type"] as? String == "engine-settings",
+              let asked = (message["cache"] as? NSNumber)?.int64Value, asked > 0,
+              let free = (try? FileManager.default.attributesOfFileSystem(forPath: folder.path)[.systemFreeSize]
+                  as? NSNumber)?.int64Value else { return json }
+        // The engine's disk caches in its folder: torrents' pieces and usenet's articles.
+        let held = ["cache", "usenet-cache"].reduce(Int64(0)) { $0 + bytes(in: folder.appendingPathComponent($1, isDirectory: true)) }
+        let kept = min(asked, (free + held) / 4)
+        guard kept != asked else { return json }
+        AppLog.info("engine", "disk cache: \(asked >> 20) MiB asked, \(kept >> 20) MiB kept (\(held >> 20) MiB held, \(free >> 20) MiB free)")
+        message["cache"] = kept
+        guard let capped = try? JSONSerialization.data(withJSONObject: message) else { return json }
+        return String(decoding: capped, as: UTF8.self)
+    }
+
+    private nonisolated static func bytes(in folder: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in walk {
+            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            total += Int64(values.totalFileAllocatedSize ?? 0)
+        }
+        return total
+    }
+
+    /// Its state (what torrents it has seen, how they played) and its disk cache, which the
+    /// system may clear when space runs low.
+    private nonisolated static var folder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Engine", isDirectory: true)
+    }
+
+    /**
+     * The engine's size for this device, by its memory. The phone profile's 48 MB of pieces let it fetch only
+     * about 29 MB ahead of the player, 3 s of a remux, with 20 peers once steady, so a torrent fell behind its
+     * bitrate and buffered (measured on the Apple TV, whose own profile is as small). With 4 GB or more, the
+     * desktop app's: 128 MB, with 100 then 40 peers. Not the largest, the Apple TV's with that much: its 512 MB
+     * of pieces is a lot for an iPhone to hold with the app away, in the Picture in Picture window. The disk
+     * cache and upload are the page's settings with either.
+     */
     private nonisolated static var profile: String {
-        #if os(tvOS)
-        "tv"
+        ProcessInfo.processInfo.physicalMemory >= 3_500 << 20 ? "desktop" : "phone"
+    }
+
+    /// The engine's own log lines, so a stream that fails leaves its reason in a report: its warnings in the app's
+    /// log, and the last of them all apart (`recentLog`), as they'd push out the rest.
+    private nonisolated static let logs: Bool = {
+        #if canImport(AIOStreamsEngine)
+        return aio_engine_set_logger { line in
+            guard let line else { return }
+            let text = String(cString: line)
+            logLock.lock()
+            logLines.append(text)
+            if logLines.count > 80 { logLines.removeFirst(logLines.count - 80) }
+            logLock.unlock()
+            if !text.hasPrefix("INFO") { AppLog.warn("engine", text) }
+        }
         #else
-        "phone"
+        return false
         #endif
+    }()
+    private nonisolated static let logLock = NSLock()
+    private nonisolated(unsafe) static var logLines: [String] = []
+
+    /// The engine's last log lines, newest last.
+    nonisolated static var recentLog: [String] {
+        logLock.lock()
+        defer { logLock.unlock() }
+        return logLines
     }
 
     /// Starts it with the page's settings and the streams it has open; its engines start with their first
     /// stream. On the first message that needs it.
     private func start() -> Bool {
         #if canImport(AIOStreamsEngine)
-        // Its state (what torrents it has seen, how they played) and its disk cache, which the
-        // system may clear when space runs low.
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Engine", isDirectory: true)
+        let dir = Self.folder
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         running = true
         run += 1
         let run = self.run
         queue.async {
+            _ = Self.logs
             let started = aio_engine_start(dir.path, Self.profile, { context, json in
                 guard let json else { return }
                 let text = String(cString: json), run = Int(bitPattern: context)
                 DispatchQueue.main.async { MainActor.assumeIsolated { EngineHost.shared.heard(text, run: run) } }
             }, UnsafeMutableRawPointer(bitPattern: run))
             if started {
-                AppLog.info("engine", "started \(Self.version ?? "?") in \(dir.lastPathComponent)")
+                AppLog.info("engine", "started \(Self.version ?? "?") in \(dir.lastPathComponent), \(Self.profile) size")
             } else {
                 AppLog.warn("engine", "couldn't start")
                 DispatchQueue.main.async { MainActor.assumeIsolated { EngineHost.shared.couldntStart(run) } }

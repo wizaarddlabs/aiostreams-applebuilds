@@ -10,8 +10,12 @@ typedef void (*aio_engine_emit)(void *context, const char *json);
 /// The engine's release, to free with aio_engine_free.
 char *aio_engine_version(void);
 
-/// Starts the host unless one runs, with its state and cache in `dir`; `profile` is "phone", "tv" or
-/// "lite". `emit` is called on the host's threads with `context` and JSON for the page. Waits for a
+/// Sends the engine's log lines at Info and above to `on_line`, on the engine's threads, its panics
+/// included. Once per process; false when a logger was already set.
+bool aio_engine_set_logger(void (*on_line)(const char *line));
+
+/// Starts the host unless one runs, with its state and cache in `dir`; `profile` is "phone", "tv",
+/// "lite" or "desktop". `emit` is called on the host's threads with `context` and JSON for the page. Waits for a
 /// host stopped just before to let go of `dir`, for up to five seconds.
 bool aio_engine_start(const char *dir, const char *profile, aio_engine_emit emit, void *context);
 
