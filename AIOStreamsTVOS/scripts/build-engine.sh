@@ -18,12 +18,13 @@ if ! command -v rustup >/dev/null 2>&1; then
   exit 1
 fi
 
-# The engine at its release with Engine/patches applied (Cargo.toml takes host from here). The commit
+# The engine at the release both apps share (pins.env) with Engine/patches applied (Cargo.toml takes host from here). The commit
 # is checked, so a tag moved upstream fails the build. A checkout already at this commit with these
 # patches is kept: Cargo rebuilds a path crate whose files are newer, so a fresh one each build would
 # rebuild the whole engine.
-engine_tag=v1.2.12
-engine_commit=b0dbbcfd042c028ff6d059e88fd93d0676f1527c
+pins="$here/../pins.env"
+engine_tag="$(sed -n 's/^ENGINE_TAG=//p' "$pins")"
+engine_commit="$(sed -n 's/^ENGINE_COMMIT=//p' "$pins")"
 vendor="$crate/vendor/engine"
 stamp="$engine_commit $(cat "$crate"/patches/*.patch 2>/dev/null | git hash-object --stdin)"
 if [ "$(cat "$vendor/.aio-checkout" 2>/dev/null)" != "$stamp" ]; then

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Puts AIOStreams' renderer, the release web/renderer.pin names, in build/Renderer.xcframework, which the iOS app
+# Puts AIOStreams' renderer, the release pins.env names, in build/Renderer.xcframework, which the iOS app
 # draws its page with. RENDERER_LIBS names a folder with a Renderer.xcframework to take instead, such as the
 # renderer's own target/apple.
 set -euo pipefail
@@ -15,9 +15,9 @@ if [ -n "${RENDERER_LIBS:-}" ]; then
   exit 0
 fi
 
-pin="$here/web/renderer.pin"
-url=$(sed -n 's/^url=//p' "$pin")
-sha=$(sed -n 's/^sha256=//p' "$pin")
+pin="$here/pins.env"
+url="https://github.com/AIOStreams/renderer/releases/download/$(sed -n 's/^RENDERER_RELEASE=//p' "$pin")/renderer-apple.zip"
+sha=$(sed -n 's/^RENDERER_SHA256=//p' "$pin")
 stamp="$here/build/renderer.sha256"
 if [ -d "$out" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$sha" ]; then
   echo "renderer $url already in $out"

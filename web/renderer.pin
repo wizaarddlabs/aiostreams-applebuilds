@@ -1,5 +1,0 @@
-# AIOStreams' renderer for iOS and tvOS (github.com/AIOStreams/renderer), which draws the web app in place of a
-# web view: the release upstream's Apple app pins (packages/apple/renderer.pin). scripts/fetch-renderer.sh
-# downloads it into build/ and refuses it if it hashes differently.
-url=https://github.com/AIOStreams/renderer/releases/download/v0.9.1/renderer-apple.zip
-sha256=758d1387c83c8c426724c69ef9662651e6cb25f5991331b660b6bb33f6acda2d

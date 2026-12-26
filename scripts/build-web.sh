@@ -2,14 +2,14 @@
 # Builds the AIOStreams web app's standalone bundle with the iOS host patch and copies it into
 # AIOStreams/Resources/web, where the app's renderer draws it from.
 #
-#   scripts/build-web.sh              # the pinned commit below
+#   scripts/build-web.sh              # the pinned commit (pins.env)
 #   AIOSTREAMS_REF=main scripts/build-web.sh
 #
 # Needs git, Node 24 and pnpm 11 (corepack enable).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-ref="${AIOSTREAMS_REF:-$(cat "$here/web/AIOSTREAMS_REF")}"
+ref="${AIOSTREAMS_REF:-$(sed -n 's/^WEB_COMMIT=//p' "$here/pins.env")}"
 src="$here/build/aiostreams"
 out="$here/AIOStreams/Resources/web"
 

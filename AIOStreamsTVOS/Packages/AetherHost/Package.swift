@@ -6,8 +6,8 @@ import PackageDescription
  * AetherEngine, for the app to link, pinned to one commit: the engine ships
  * its FFmpeg build with it, and the app is tested against one.
  *
- * A new pin also goes to the iOS packages (Packages/AetherEngineFeatures, Packages/AetherEngineHeights) and to
- * both apps' licence links, which name the commit (AppSupport.swift here, AIOStreams/Sources/Support.swift).
+ * The commit is pins.env's, in the repository's root, which both apps share: change it there and run
+ * scripts/pins.py, which writes it here, in the iOS packages and in both apps' licence links.
  *
  * The commit is the app's fork's `main` (mickey2266/AetherEngine, 89cda4a4): upstream's main (b6c9c1bb, unreleased)
  * merged into the fork's commits. Since the last pin, an MKV without Cues resumes and seeks by its clusters' timestamps

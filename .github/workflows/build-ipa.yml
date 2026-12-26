@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       aiostreams_ref:
-        description: AIOStreams commit, tag or branch for the web app (blank for web/AIOSTREAMS_REF)
+        description: AIOStreams commit, tag or branch for the web app (blank for the pinned one, pins.env)
         required: false
         default: ""
       height_channels:
@@ -48,6 +48,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      - name: Check the pins
+        run: python3 scripts/pins.py --check
 
       # AetherEngine supports Xcode 27; 26.3 is its best-effort floor. Take the newest released one on
       # the runner, a beta only where there's nothing else.
@@ -125,6 +128,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check the pins
+        run: python3 ../scripts/pins.py --check
+
       # The script the renderer runs before the page: one syntax error in it stops all of it.
       - name: Check the bridge script compiles
         run: node scripts/check-bridge.mjs
@@ -146,7 +152,7 @@ jobs:
             ~/.cargo/git
             AIOStreamsTVOS/Engine/target
             AIOStreamsTVOS/Engine/vendor
-          key: tvos-engine-${{ hashFiles('AIOStreamsTVOS/Engine/Cargo.toml', 'AIOStreamsTVOS/Engine/Cargo.lock', 'AIOStreamsTVOS/Engine/rust-toolchain.toml', 'AIOStreamsTVOS/Engine/src/**', 'AIOStreamsTVOS/Engine/patches/**', 'AIOStreamsTVOS/scripts/build-engine.sh') }}
+          key: tvos-engine-${{ hashFiles('AIOStreamsTVOS/Engine/Cargo.toml', 'AIOStreamsTVOS/Engine/Cargo.lock', 'AIOStreamsTVOS/Engine/rust-toolchain.toml', 'AIOStreamsTVOS/Engine/src/**', 'AIOStreamsTVOS/Engine/patches/**', 'AIOStreamsTVOS/scripts/build-engine.sh', 'pins.env') }}
           restore-keys: tvos-engine-
 
       # Before the project is generated: SwiftPM won't resolve Packages/AIOEngine without its

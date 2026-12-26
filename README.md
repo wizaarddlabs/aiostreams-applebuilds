@@ -108,7 +108,14 @@ The Apple TV app is mickey2266's [AIOStreamsTVOS](https://github.com/mickey2266/
 
 ## Updating
 
-`web/AIOSTREAMS_REF` pins the AIOStreams commit the web app is built from, so the patch applies cleanly. To move to a newer one, change it and check that `git apply` of `web/ios-host.patch` still succeeds. If it doesn't, regenerate the patch. `Packages/AetherEngineFeatures` and `Packages/AetherEngineHeights` pin AetherEngine to a commit of mickey2266's fork.
+`pins.env` pins the web app, the torrent and usenet engine, AetherEngine and the renderer, once for the iPhone and iPad app and the Apple TV app. After changing a pin, run `python3 scripts/pins.py`, which writes it into the files that can't read `pins.env` (the Swift packages, `native/engine`'s Cargo files and the licence links), and commit those too. The build fails while one of them disagrees. What else goes with each:
+
+| Pin | Also |
+| --- | --- |
+| `WEB_COMMIT` | Check that `web/ios-host.patch` and every patch in `AIOStreamsTVOS/patches/web` still apply with `git apply`; redo those that don't. |
+| `ENGINE_TAG`, `ENGINE_COMMIT` | `AIOStreamsTVOS/Engine/patches` has to apply. If the engine's own crates changed, update `AIOStreamsTVOS/Engine/Cargo.lock` as well, then both licence lists (`AIOStreamsTVOS/scripts/engine-licences.py`). |
+| `AETHER_COMMIT` | Note what it brings in `AIOStreamsTVOS/Packages/AetherHost/Package.swift`. |
+| `RENDERER_RELEASE`, `RENDERER_SHA256` | The hash is `renderer-apple.zip`'s in the release's `SHA256SUMS`. |
 
 ## Optional AetherEngine components
 

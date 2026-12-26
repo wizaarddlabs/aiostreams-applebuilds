@@ -12,8 +12,8 @@ on:
   workflow_dispatch:
     inputs:
       aiostreams_ref:
-        description: AIOStreams branch, tag or commit to take the web app from
-        default: 02fe7e49b8d917934e3c99035c3d3bfc8977ee1d
+        description: AIOStreams branch, tag or commit to take the web app from (blank for pins.env's)
+        default: ""
 
 permissions:
   contents: write
@@ -36,7 +36,7 @@ jobs:
 
       - name: Build the web app
         env:
-          AIOSTREAMS_REF: ${{ inputs.aiostreams_ref || '02fe7e49b8d917934e3c99035c3d3bfc8977ee1d' }}
+          AIOSTREAMS_REF: ${{ inputs.aiostreams_ref }}
         run: |
           corepack enable
           bash scripts/fetch-web.sh
