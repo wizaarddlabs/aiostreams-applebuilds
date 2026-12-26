@@ -151,7 +151,7 @@ final class SubtitleOverlayView: UIView {
     func setCues(_ cues: [SubtitleCue]) {
         self.cues = cues
         if page.isOpen {
-            page.feed(Self.events(cues))
+            feedPage()
         } else if let ass {
             // `draw` has nothing of libass's to draw, and a typeset file's lines come often.
             ass.feed(cues)
@@ -168,12 +168,22 @@ final class SubtitleOverlayView: UIView {
         let behind = time - seconds
         if runRate <= 0 || behind <= 0 || behind >= Self.readingJitter { time = seconds }
         clockBase = (seconds, CACurrentMediaTime())
+        // Not all that decides who draws lays the overlay out.
+        if rawASS, (pagePlace() != nil) != page.isOpen { chooseASS() }
         timeMoved()
         tellClock()
     }
 
+    /// While the page draws, no display link runs the time on, so it's brought up to now from the last reading here:
+    /// a pause would otherwise show the subtitles of up to 0.1 s before.
+    private func catchUp() {
+        guard page.isOpen, runRate > 0, let base = clockBase else { return }
+        time = max(time, base.seconds + min((CACurrentMediaTime() - base.at) * runRate, Self.runOnLimit))
+    }
+
     /// The page runs on from it by itself.
     private func tellClock() {
+        catchUp()
         page.setClock(time - delay, rate: runRate)
     }
 
@@ -186,6 +196,7 @@ final class SubtitleOverlayView: UIView {
     func setPlaying(rate: Double) {
         let next = rate.isFinite ? max(0, rate) : 0
         guard next != runRate else { return }
+        catchUp()
         runRate = next
         // Starts from where the subtitles are, not from a reading made before a pause.
         if next > 0 { clockBase = (time, CACurrentMediaTime()) }
@@ -294,11 +305,14 @@ final class SubtitleOverlayView: UIView {
             .store(in: &bag)
     }
 
-    private static func events(_ cues: [SubtitleCue]) -> [PageASS.Event] {
-        cues.compactMap { cue in
-            guard case .text(let text) = cue.body else { return nil }
+    /// The cues the page's libass has had, by id, so a list the engine sends again costs a lookup for each it has.
+    private var pageFed = Set<Int>()
+
+    private func feedPage() {
+        page.feed(cues.compactMap { cue in
+            guard pageFed.insert(cue.id).inserted, case .text(let text) = cue.body else { return nil }
             return PageASS.Event(text: text, start: cue.startTime, end: cue.endTime)
-        }
+        })
     }
 
     /// Where the page would draw, or nil while it can't: it hasn't said it can, or the video isn't full screen here.
@@ -330,7 +344,8 @@ final class SubtitleOverlayView: UIView {
             pageHeader = script
             pageTrack = track?.id
             page.open(header: script, ssa: script.range(of: "[V4 Styles]", options: .caseInsensitive) != nil, at: place)
-            page.feed(Self.events(cues))
+            pageFed.removeAll()
+            feedPage()
             tellClock()
         } else {
             page.close()

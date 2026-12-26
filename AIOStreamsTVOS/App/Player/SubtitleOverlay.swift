@@ -141,6 +141,7 @@ final class SubtitleOverlay: UIView {
         let behind = time - seconds
         if runRate <= 0 || behind <= 0 || behind >= Self.readingJitter { time = seconds }
         clockBase = (seconds, CACurrentMediaTime())
+        settleASS()
         refresh()
         tellClock()
     }
@@ -150,6 +151,7 @@ final class SubtitleOverlay: UIView {
     func setPlaying(rate: Double) {
         let next = rate.isFinite ? max(0, rate) : 0
         guard next != runRate else { return }
+        catchUp()
         runRate = next
         // Starts from where the subtitles are, not from a reading made before a pause.
         if next > 0 { clockBase = (time, CACurrentMediaTime()) }
@@ -157,8 +159,16 @@ final class SubtitleOverlay: UIView {
         tellClock()
     }
 
+    /// While the page draws, no display link runs the time on, so it's brought up to now from the last reading here:
+    /// a pause would otherwise show the subtitles of up to 0.1 s before.
+    private func catchUp() {
+        guard page.isOpen, runRate > 0, let base = clockBase else { return }
+        time = max(time, base.seconds + min((CACurrentMediaTime() - base.at) * runRate, Self.runOnLimit))
+    }
+
     /// The page runs on from it by itself.
     private func tellClock() {
+        catchUp()
         page.setClock(time - delay, rate: runRate)
     }
 
@@ -263,9 +273,14 @@ final class SubtitleOverlay: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // The page draws full screen, and the app the mini player and boxed videos.
-        if libassHeader != nil, (pagePlace() != nil) != page.isOpen { updateASS() }
+        settleASS()
         refresh()
+    }
+
+    /// The page draws full screen, and the app the mini player and boxed videos. Looked at with each reading too, as
+    /// not all that decides it lays the overlay out.
+    private func settleASS() {
+        if libassHeader != nil, (pagePlace() != nil) != page.isOpen { updateASS() }
     }
 
     /// libass draws when the track is ASS with its header, whether or not the page forces its style.

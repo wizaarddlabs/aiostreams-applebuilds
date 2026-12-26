@@ -40,6 +40,9 @@ final class PlayerChannel: PlayerListener {
         player.pageASS.send = send
     }
 
+    /// The page has loaded, or loaded again, with nothing of the last one's.
+    func pageLoaded() { player.pageASS.setReady(false) }
+
     /// A file is loaded, playing or paused.
     var playing: Bool { loaded }
 

@@ -575,6 +575,8 @@ final class MainViewController: UIViewController, PressWatcher {
             view.backgroundColor = .black
             status.isHidden = true
             stage.place(nil)
+            // It says again whether it draws ASS subtitles, with the next video it plays.
+            player?.pageLoaded()
             focusPage()
             pipButtonShown = false
             updatePipButton()

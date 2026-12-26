@@ -128,11 +128,10 @@ final class PageASS {
         var asks = false
         for event in events {
             for line in event.text.split(whereSeparator: \.isNewline) {
-                guard said.insert("\(event.start)|\(event.end)|\(line)").inserted else { continue }
-                let start = (event.start * 1000).rounded()
-                fresh.append([
-                    "text": ordered(line), "startMs": start, "endMs": max(start, (event.end * 1000).rounded()),
-                ])
+                // By the millisecond, as a line read again can come a hair off its first time.
+                let start = (event.start * 1000).rounded(), end = max(start, (event.end * 1000).rounded())
+                guard said.insert("\(start)|\(end)|\(line)").inserted else { continue }
+                fresh.append(["text": ordered(line), "startMs": start, "endMs": end])
                 for name in ASSFontNames.overrides(line) where wanted.insert(name).inserted { asks = true }
             }
         }
@@ -235,6 +234,12 @@ final class PageASS {
         Task.detached(priority: .userInitiated) { [weak self] in
             // Written once for each file played, however many tracks ask.
             let place = folder.appendingPathComponent(String(set), isDirectory: true)
+            // Those of files played before go, as a release's can come to a hundred megabytes and more.
+            for old in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                // One numbered later is the next file's, where this ran late.
+                guard let number = Int(old), number < set else { continue }
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(old))
+            }
             try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
             let paths = files.compactMap { file -> String? in
                 let type = (file.font.name as NSString).pathExtension.lowercased()
