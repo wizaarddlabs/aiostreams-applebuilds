@@ -114,11 +114,14 @@ final class EngineHost {
             let task = UIApplication.shared.beginBackgroundTask(withName: "Keep the stream engine") { [weak self] in
                 self?.end()
             }
-            let timer = Timer.scheduledTimer(withTimeInterval: Self.grace, repeats: false) { [weak self] _ in
+            let timer = Timer.scheduledTimer(withTimeInterval: Self.grace, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     // Started playing meanwhile, as the Picture in Picture window can.
-                    if self.playsAway() { self.setNeeded(true) } else { self.end() }
+                    if self.playsAway() { return self.setNeeded(true) }
+                    // One the page waits for, as the next episode's with the screen off: for as long as iOS lets it.
+                    if self.streams.values.contains(where: { $0.address == nil }) { return }
+                    self.end()
                 }
             }
             ending = (timer, task)
@@ -168,6 +171,7 @@ final class EngineHost {
         case "stream-ready":
             guard let url = message["url"] as? String else { break }
             streams[id]?.current = url
+            streams[id]?.isGone = false
             guard let address = stream.address else {
                 streams[id]?.address = url
                 break

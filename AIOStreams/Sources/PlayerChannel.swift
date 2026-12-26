@@ -274,8 +274,6 @@ final class PlayerChannel {
         overlay.page.send = send
         // An MKV's own subtitles are drawn from what the engine reads for the video (`applySubtitleReach`).
         applySubtitleReach(0)
-        // Another app's music or podcast goes on once the video stops. Nothing else in the app plays sound.
-        engine.deactivatesAudioSessionOnStop = true
         EngineHost.shared.playsAway = { [weak self] in self?.playsAway == true }
         EngineHost.shared.moved = { [weak self] address in self?.streamMoved(address) }
         NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
@@ -575,7 +573,7 @@ final class PlayerChannel {
                 } catch {
                     guard generation == self.generation, self.hasMedia else { return }
                     AppLog.warn("player", "restore failed (\(error.localizedDescription)); opening again")
-                    self.reopen()
+                    self.reopen(at: away?.at)
                 }
             }
             return
@@ -590,7 +588,7 @@ final class PlayerChannel {
         guard engine.currentTime - away.at < gone / 2 else { return }
         if engine.state != .playing { wantsPaused = true }
         AppLog.info("player", "back after \(Int(gone))s with the title still")
-        reopen()
+        reopen(at: away.at)
     }
 
     /// The page's last load again, where the title is, or for live, at the edge. A catch-up's archive is
@@ -599,8 +597,17 @@ final class PlayerChannel {
         if catchUpReadsStraight { return reopenArchive(at: shownSeconds) }
         guard let (message, position) = resumeLoad(at: place) else { return }
         AppLog.info("player", "loading it again at \(Int(position))s")
-        reopenedFrom = position
-        load(message)
+        goOn(message)
+    }
+
+    /// The same video going on, from the message's start: the page keeps its picks and added subtitles, which
+    /// it would choose again from the settings for a video it loads. A live channel is loaded as new.
+    private func goOn(_ message: [String: Any]) {
+        let seconds = (JSON.number(message["startMs"]) ?? 0) / 1000
+        reopenedFrom = seconds
+        guard JSON.flag(message["live"]) != true, pageHeardLoaded else { return load(message) }
+        shownSeconds = seconds
+        load(message, reopen: true)
     }
 
     /// The page's last load, from where the title is: by the engine, or `place` where it has let the title go.
@@ -613,8 +620,9 @@ final class PlayerChannel {
 
     // MARK: - Torrent and usenet streams (`EngineHost`)
 
-    /// What to load once the stream it plays is open again.
-    private var awaiting: [String: Any]?
+    /// What to load once the stream it plays is open again; `goesOn` for the title that was playing, rather
+    /// than one the page loads.
+    private var awaiting: (message: [String: Any], goesOn: Bool)?
     /// When a stream open again was last loaded.
     private var streamLoaded: Date?
 
@@ -638,7 +646,9 @@ final class PlayerChannel {
     /// comes back, and until then its errors mean nothing.
     private func waitsForStream(at place: Double? = nil) -> Bool {
         guard hasMedia, let page = pageURL, EngineHost.shared.isMoving(page) else { return false }
-        if awaiting == nil { awaiting = resumeLoad(at: place ?? away?.at ?? shownSeconds)?.message }
+        if awaiting == nil, let message = resumeLoad(at: place ?? away?.at ?? shownSeconds)?.message {
+            awaiting = (message, true)
+        }
         guard awaiting != nil else { return false }
         state(["idle": false, "buffering": true])
         return true
@@ -646,11 +656,10 @@ final class PlayerChannel {
 
     /// A stream is open again, or can't be, and then the load of its old address says so.
     private func streamMoved(_ address: String) {
-        if let message = awaiting, message["url"] as? String == address {
+        if let (message, goesOn) = awaiting, message["url"] as? String == address {
             awaiting = nil
             streamLoaded = Date()
-            reopenedFrom = (JSON.number(message["startMs"]) ?? 0) / 1000
-            return load(message)
+            return goesOn ? goOn(message) : load(message)
         }
         guard hasMedia, pageURL == address else { return }
         // Back but not in front yet, `cameBack` loads it.
@@ -677,7 +686,7 @@ final class PlayerChannel {
         archiveSeek = nil
         // Its stream is being opened again: it starts there instead.
         if awaiting != nil {
-            awaiting?["startMs"] = JSON.finite(max(seconds, 0) * 1000)
+            awaiting?.message["startMs"] = JSON.finite(max(seconds, 0) * 1000)
             shownSeconds = seconds
             return state(["positionMs": JSON.finite(seconds * 1000)])
         }
@@ -1303,7 +1312,7 @@ final class PlayerChannel {
         // A torrent's or usenet release's stream can have moved from the address the page has for it.
         guard let page = message["url"] as? String else { return reject("only http(s) urls and downloaded files play") }
         if EngineHost.shared.isMoving(page) {
-            awaiting = message
+            awaiting = (message, reopen)
             return state(["idle": false, "buffering": true])
         }
         var text = EngineHost.shared.current(page)
@@ -1731,6 +1740,10 @@ final class PlayerChannel {
         loadTask = nil
         loadedURL = nil
         awaiting = nil
+        // Another app's music or podcast goes on once the video stops; nothing else in the app plays sound. Not
+        // with the app away: the page stops an episode before it loads the next, and iOS may refuse an app
+        // in the background the sound it let go of.
+        engine.deactivatesAudioSessionOnStop = UIApplication.shared.applicationState != .background
         engine.stop()
         overlay.clear()
         thumbnails.clear()

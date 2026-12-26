@@ -428,7 +428,7 @@ final class DownloadQueue: NSObject {
             } catch {
                 failure = error
                 let code = (error as NSError).domain == NSURLErrorDomain ? (error as NSError).code : 0
-                mayPass = code != NSURLErrorCancelled && DownloadRetry.mayPass(code: code)
+                mayPass = code != NSURLErrorCancelled && DownloadRetry.mayPass(code: code, resumed: false)
             }
             guard mayPass, tried < DownloadRetry.extraWaits.count else { throw failure }
             try await Task.sleep(nanoseconds: UInt64(DownloadRetry.extraWaits[tried] * 1_000_000_000))
@@ -1143,7 +1143,13 @@ extension DownloadQueue: URLSessionDownloadDelegate {
                 let mayPass = failure.status.map { DownloadRetry.mayPass(status: $0, resumed: self.resumed.contains(id)) } ?? false
                 if !self.triesAgain(id, after: failure.message, mayPass: mayPass) { self.fail(id, failure.message) }
             } else if let message {
-                if !self.triesAgain(id, after: message, mayPass: DownloadRetry.mayPass(code: code)) { self.fail(id, message) }
+                let resumed = self.resumed.contains(id)
+                // Refused resume data isn't tried again, if iOS handed it back.
+                if resumed, !DownloadRetry.mayPass(code: code, resumed: false) {
+                    try? FileManager.default.removeItem(at: self.resumeFile(id))
+                }
+                let mayPass = DownloadRetry.mayPass(code: code, resumed: resumed)
+                if !self.triesAgain(id, after: message, mayPass: mayPass) { self.fail(id, message) }
             }
         }
     }

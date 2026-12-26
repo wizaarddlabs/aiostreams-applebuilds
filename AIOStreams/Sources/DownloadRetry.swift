@@ -19,17 +19,22 @@ enum DownloadRetry {
         status >= 500 || status == 429 || status == 408 || (resumed && [401, 403, 404, 410].contains(status))
     }
 
-    /// Whether a failure by `NSURLError` code may pass; 0 for one of another kind.
-    static func mayPass(code: Int?) -> Bool {
+    /// Whether a failure by `NSURLError` code may pass; 0 for one of another kind. One going on from resume data
+    /// fails over a file where iOS has cleared away what it had fetched, and starts over without it.
+    static func mayPass(code: Int?, resumed: Bool) -> Bool {
         guard let code else { return false }
-        return !lasting.contains(code)
+        return !lasting.contains(code) && (resumed || !files.contains(code))
     }
 
-    /// An address that can't be asked, a certificate iOS refuses, or a file it can't write, as on a full phone.
+    /// An address that can't be asked, or a certificate iOS refuses.
     private static let lasting: Set<Int> = [
         NSURLErrorBadURL, NSURLErrorUnsupportedURL, -1022, // App Transport Security
         NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
         NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
+    ]
+
+    /// A file it can't open or write, as on a full phone.
+    private static let files: Set<Int> = [
         NSURLErrorCannotCreateFile, NSURLErrorCannotOpenFile, NSURLErrorCannotWriteToFile,
         NSURLErrorCannotRemoveFile, NSURLErrorCannotMoveFile,
     ]
