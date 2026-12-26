@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/app/settings/player.tsx b/packages/web/src/app/settings/player.tsx
-index 927c4d0..0e3dd28 100644
+index 20e6a1c..913b59f 100644
 --- a/packages/web/src/app/settings/player.tsx
 +++ b/packages/web/src/app/settings/player.tsx
 @@ -27,7 +27,8 @@ import {
@@ -12,7 +12,7 @@ index 927c4d0..0e3dd28 100644
  import {
    CUSTOM_LINK,
    LAUNCHED_PLAYERS,
-@@ -464,6 +465,7 @@ function VideoCard() {
+@@ -478,6 +479,7 @@ function VideoCard() {
            onValueChange={setDolbyVision}
          />
        )}
@@ -20,7 +20,7 @@ index 927c4d0..0e3dd28 100644
        {(shell ? canUpscale() : webGpu) && (
          <Switch
            side="right"
-@@ -540,6 +542,23 @@ function VideoCard() {
+@@ -554,6 +556,23 @@ function VideoCard() {
    );
  }
  
@@ -45,12 +45,12 @@ index 927c4d0..0e3dd28 100644
    ({
      mpv: {
 diff --git a/packages/web/src/lib/hosts/shell/player.ts b/packages/web/src/lib/hosts/shell/player.ts
-index 4f1a58d..d75ee41 100644
+index 0952c59..1e3ca7c 100644
 --- a/packages/web/src/lib/hosts/shell/player.ts
 +++ b/packages/web/src/lib/hosts/shell/player.ts
-@@ -577,6 +577,8 @@ export function playerSettings() {
+@@ -578,6 +578,8 @@ export function playerSettings() {
+     upscaling: upscalingOn(),
      ...(appleTv() && {
-       objectAudio: audio.objectAudio.read(),
        objectAudioLayout: audio.objectAudioLayout.read(),
 +      // Only with Dolby Vision on: the switch is hidden without it, and a stored choice is ignored.
 +      dolbyVisionFel: video.dolbyVision.read() && video.dolbyVisionFel.read(),

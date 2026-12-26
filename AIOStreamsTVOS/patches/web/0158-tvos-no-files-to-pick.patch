@@ -1,76 +1,15 @@
-diff --git a/packages/web/src/app/settings/streaming.tsx b/packages/web/src/app/settings/streaming.tsx
-index c3d7c58..29e66be 100644
---- a/packages/web/src/app/settings/streaming.tsx
-+++ b/packages/web/src/app/settings/streaming.tsx
-@@ -10,6 +10,7 @@ import { Textarea } from '@aiostreams/ui/textarea';
- import { formatBytes, formatSpeed } from '@aiostreams/ui/core/format';
- import { touchScreen } from '@/lib/device';
- import { currentHost } from '@/lib/hosts';
-+import { appleTv } from '@/lib/hosts/shell/bridge';
- import { tvText } from '@/lib/hosts/shell/tvos-text';
- import {
-   settings,
-@@ -220,13 +221,16 @@ function WireguardModal({
-           }}
-         />
-         <div className="flex flex-wrap gap-3">
--          <Button
--            intent="gray-outline"
--            className="flex-1 rounded-full"
--            onClick={() => file.current?.click()}
--          >
--            <Trans>Import a file</Trans>
--          </Button>
-+          {/* tvOS has no files to pick from (AIOStreamsTVOS). */}
-+          {!appleTv() && (
-+            <Button
-+              intent="gray-outline"
-+              className="flex-1 rounded-full"
-+              onClick={() => file.current?.click()}
-+            >
-+              <Trans>Import a file</Trans>
-+            </Button>
-+          )}
-           <Button
-             intent="white"
-             className="flex-1 rounded-full"
-diff --git a/packages/web/src/app/settings/subtitles.tsx b/packages/web/src/app/settings/subtitles.tsx
-index 339befa..cd8a30f 100644
---- a/packages/web/src/app/settings/subtitles.tsx
-+++ b/packages/web/src/app/settings/subtitles.tsx
-@@ -212,19 +212,22 @@ export function SubtitlesSection() {
-           value={shownFont(style)}
-           onValueChange={(v) => setFont(v as SubtitleFont)}
-         />
--        <DeviceOnly>
--          <FilesRow
--            label={t`Font file`}
--            help={deviceOnly(
--              t`Adds a .ttf or .otf font of your own to the fonts above.`
--            )}
--            accept={FONT_FILE_TYPES.join(',')}
--            addLabel={fontFile ? t`Use another font` : t`Add a font`}
--            names={fontFile ? [fontFile] : []}
--            add={(file) => addFontFile(file, currentHost().subtitleFont)}
--            remove={() => removeFontFile(currentHost().subtitleFont)}
--          />
--        </DeviceOnly>
-+        {/* tvOS has no files to pick from, and the app's player draws in its own fonts (AIOStreamsTVOS). */}
-+        {!appleTv() && (
-+          <DeviceOnly>
-+            <FilesRow
-+              label={t`Font file`}
-+              help={deviceOnly(
-+                t`Adds a .ttf or .otf font of your own to the fonts above.`
-+              )}
-+              accept={FONT_FILE_TYPES.join(',')}
-+              addLabel={fontFile ? t`Use another font` : t`Add a font`}
-+              names={fontFile ? [fontFile] : []}
-+              add={(file) => addFontFile(file, currentHost().subtitleFont)}
-+              remove={() => removeFontFile(currentHost().subtitleFont)}
-+            />
-+          </DeviceOnly>
-+        )}
-         <ColorInput
-           picker={!tvLayout()}
-           label={t`Colour`}
+diff --git a/packages/web/src/lib/hosts/shell/android.ts b/packages/web/src/lib/hosts/shell/android.ts
+index 288f3a4..e8cf77b 100644
+--- a/packages/web/src/lib/hosts/shell/android.ts
++++ b/packages/web/src/lib/hosts/shell/android.ts
+@@ -125,6 +125,10 @@ export const androidHost = appHost({
+   get tv() {
+     return appBridge()?.tv === true;
+   },
++  // tvOS has no files to pick from (AIOStreamsTVOS).
++  get noFilePicker() {
++    return appleTv();
++  },
+   device: () => ({ id: appBridge()?.deviceId, name: appBridge()?.device }),
+   player: appEngine,
+   // The Apple TV app has no updates of the Android app's: no section for it (AIOStreamsTVOS).

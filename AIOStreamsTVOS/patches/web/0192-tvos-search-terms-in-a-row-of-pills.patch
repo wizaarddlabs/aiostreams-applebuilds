@@ -1,7 +1,16 @@
 diff --git a/packages/web/src/app/search/page.tsx b/packages/web/src/app/search/page.tsx
-index 2ae7b6e..127e972 100644
+index ef49293..9d21472 100644
 --- a/packages/web/src/app/search/page.tsx
 +++ b/packages/web/src/app/search/page.tsx
+@@ -21,7 +21,7 @@ import { TextInput } from '@aiostreams/ui/text-input';
+ import { cn } from '@aiostreams/ui/core/styling';
+ import { useDebounce } from '@aiostreams/ui/hooks/debounce';
+ import { tvLayout } from '@/lib/device';
+-import { currentHost, haptic, type Hearing } from '@/lib/hosts';
++import { currentHost, type Hearing } from '@/lib/hosts';
+ import { useAction } from '@/lib/input';
+ import { useSession } from '@/lib/jellyfin/session';
+ import { useServerInfo } from '@/lib/jellyfin/server-info';
 @@ -198,73 +198,47 @@ export function SearchPage({ initialTerm }: { initialTerm: string }) {
        </div>
        {link && <LinkRow link={link} text={typed} />}
@@ -52,7 +61,7 @@ index 2ae7b6e..127e972 100644
 -                className="flex items-center rounded-lg transition-colors hover:bg-white/[0.04]"
 -              >
 -                {/* A TV, with no remove button, holds Select for it. */}
--                <ContextMenu>
+-                <ContextMenu onOpenChange={(on) => on && haptic('impact')}>
 -                  <ContextMenuTrigger asChild>
 -                    <TermButton
 -                      icon={<BiHistory />}

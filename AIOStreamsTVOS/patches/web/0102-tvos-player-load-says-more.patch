@@ -1,8 +1,8 @@
 diff --git a/packages/web/src/lib/hosts/shell/player.ts b/packages/web/src/lib/hosts/shell/player.ts
-index 3cfad74..bfa2a6c 100644
+index fcf0cb5..fdcce14 100644
 --- a/packages/web/src/lib/hosts/shell/player.ts
 +++ b/packages/web/src/lib/hosts/shell/player.ts
-@@ -141,12 +141,24 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
+@@ -141,6 +141,14 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
        url: played.url,
        headers: live ? liveHeaders(played.headers) : played.headers,
        startMs: played.startMs,
@@ -15,8 +15,9 @@ index 3cfad74..bfa2a6c 100644
 +      // app upscales as a channel rather than as a video (AIOStreamsTVOS).
 +      catchUp: !append && file?.item.Type === 'Program',
        live,
+       preview: !!file?.preview,
        append,
-       audioLanguages: audioCodes(prefs, played.source),
+@@ -148,6 +156,10 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
        subtitleLanguages: subtitleLanguages(prefs),
        // eslint-disable-next-line lingui/no-unlocalized-strings -- Jellyfin's name
        subtitleMode: SUBTITLE_MODES[prefs.SubtitleMode ?? 'Default'],

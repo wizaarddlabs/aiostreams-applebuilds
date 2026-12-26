@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/components/shell/nav/common.tsx b/packages/web/src/components/shell/nav/common.tsx
-index cc5e179b..d38de01b 100644
+index cc5e179..d38de01 100644
 --- a/packages/web/src/components/shell/nav/common.tsx
 +++ b/packages/web/src/components/shell/nav/common.tsx
 @@ -95,3 +95,21 @@ export function NavEntry({
@@ -25,7 +25,7 @@ index cc5e179b..d38de01b 100644
 +  );
 +}
 diff --git a/packages/web/src/components/shell/nav/top-tabs.tsx b/packages/web/src/components/shell/nav/top-tabs.tsx
-index 6fd64096..e431db3d 100644
+index 6fd6409..e431db3 100644
 --- a/packages/web/src/components/shell/nav/top-tabs.tsx
 +++ b/packages/web/src/components/shell/nav/top-tabs.tsx
 @@ -13,7 +13,7 @@ import { GlassSurface } from '@/components/shell/glass-surface';
@@ -74,20 +74,21 @@ index 6fd64096..e431db3d 100644
            { id: 'account', name: t`Account`, isCurrent: inMenu },
            <YouIcon large />,
 diff --git a/packages/web/src/lib/input/focus.ts b/packages/web/src/lib/input/focus.ts
-index 91d16ab4..73405a74 100644
+index a38f20f..79bab69 100644
 --- a/packages/web/src/lib/input/focus.ts
 +++ b/packages/web/src/lib/input/focus.ts
-@@ -762,6 +762,8 @@ function intoPanel(from: HTMLElement, dir: Direction): HTMLElement | null {
-   }[dir];
-   return toward ? firstIn(panel) : null;
+@@ -775,6 +775,9 @@ export function firstIn(box: Element): HTMLElement | null {
+   return all.find((el) => canFocus(el)) ?? null;
  }
+ 
 +/** `first`, for a page whose start never comes, or that marks none (AIOStreamsTVOS). */
 +export const firstOf = (root: Element): HTMLElement | null => first(root);
- 
++
  function enterAt(box: HTMLElement): HTMLElement | null {
-   const named = box.querySelectorAll<HTMLElement>(box.dataset.navEnter!);
+   const named = box.querySelectorAll<HTMLElement>(
+     box.dataset.navEnter || FOCUSABLE
 diff --git a/packages/web/src/lib/input/return.ts b/packages/web/src/lib/input/return.ts
-index d23b4b26..8af99e64 100644
+index d23b4b2..8af99e6 100644
 --- a/packages/web/src/lib/input/return.ts
 +++ b/packages/web/src/lib/input/return.ts
 @@ -1,6 +1,7 @@

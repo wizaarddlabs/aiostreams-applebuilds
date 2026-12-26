@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/app/live-tv/page.tsx b/packages/web/src/app/live-tv/page.tsx
-index be13247..fac4ceb 100644
+index e0675ec..c9bf793 100644
 --- a/packages/web/src/app/live-tv/page.tsx
 +++ b/packages/web/src/app/live-tv/page.tsx
 @@ -41,7 +41,14 @@ import {

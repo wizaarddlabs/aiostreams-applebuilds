@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/lib/playback/player-choice.ts b/packages/web/src/lib/playback/player-choice.ts
-index ad09e93..9539e54 100644
+index 85f4792..785a734 100644
 --- a/packages/web/src/lib/playback/player-choice.ts
 +++ b/packages/web/src/lib/playback/player-choice.ts
 @@ -1,5 +1,6 @@
@@ -18,40 +18,16 @@ index ad09e93..9539e54 100644
      template:
 -      'infuse://x-callback-url/play?url={encodedUrl}&filename={filename}&sub={subtitles}&position={position}&x-success={returnUrl}',
 +      'infuse://x-callback-url/play?x-success={returnUrl}&url={encodedUrl}&filename={title}&sub={subtitles}&position={position}',
-     platforms: ['ios', 'macos'],
+     platforms: ['ios', 'tvos', 'macos'],
    },
    {
-@@ -92,6 +95,23 @@ export const LINK_PLAYERS: readonly {
-       'outplayer://x-callback-url/play?url={encodedUrl}&position={position}&subtitle={subtitles}&x-cancel={returnUrl}&x-success={returnUrl}',
-     platforms: ['ios'],
-   },
-+  // Two more players on an Apple TV that take an x-callback link (AIOStreamsTVOS).
-+  {
-+    id: 'senplayer',
-+    // eslint-disable-next-line lingui/no-unlocalized-strings -- an app's name
-+    name: 'SenPlayer',
-+    template:
-+      'SenPlayer://x-callback-url/play?x-success={returnUrl}&url={encodedUrl}&sub={subtitles}&name={title}&position={position}',
-+    platforms: ['ios'],
-+  },
-+  {
-+    id: 'vidhub',
-+    // eslint-disable-next-line lingui/no-unlocalized-strings -- an app's name
-+    name: 'VidHub',
-+    template:
-+      'open-vidhub://x-callback-url/play?x-success={returnUrl}&url={encodedUrl}&filename={title}&sub={subtitles}&position={position}',
-+    platforms: ['ios'],
-+  },
-   {
-     id: 'iina',
-     name: 'IINA',
-@@ -129,6 +149,9 @@ migrate();
+@@ -146,6 +149,9 @@ migrate();
+ const PLATFORMS: readonly string[] = ['ios', 'tvos', 'android', 'macos'];
  
  function platform(): Platform | null {
-   if (currentHost().app?.system === 'macos') return 'macos';
-+  // The Apple TV app offers the iOS players (Infuse, VLC), which tvOS has too: in AIOStreams' renderer its
-+  // user agent says Apple TV, not iPad (AIOStreamsTVOS).
++  // The Apple TV app says it is the Android app on a TV, and offers the iOS players, VLC among them, which
++  // tvOS has too (AIOStreamsTVOS).
 +  if (appleTv()) return 'ios';
+   const system = currentHost().app?.system;
+   if (system && PLATFORMS.includes(system)) return system as Platform;
    const ua = navigator.userAgent;
-   if (/android/i.test(ua)) return 'android';
-   if (/iphone|ipad|ipod/i.test(ua)) return 'ios';

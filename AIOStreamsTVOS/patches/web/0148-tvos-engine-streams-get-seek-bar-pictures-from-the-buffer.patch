@@ -23,7 +23,7 @@ index d50473a..f4a1b3d 100644
    const position = useLatest(() => player.playhead.positionMs);
    React.useEffect(
 diff --git a/packages/web/src/app/player/page.tsx b/packages/web/src/app/player/page.tsx
-index 9c21014..b250071 100644
+index 3dc6ab2..e10142e 100644
 --- a/packages/web/src/app/player/page.tsx
 +++ b/packages/web/src/app/player/page.tsx
 @@ -48,7 +48,7 @@ import type { EngineStream } from '@/lib/streams';
@@ -35,7 +35,7 @@ index 9c21014..b250071 100644
  import { useFeature } from '@/lib/jellyfin/server-info';
  import {
    leaveFullscreen,
-@@ -1045,7 +1045,9 @@ function Player({
+@@ -1037,7 +1037,9 @@ function Player({
      onLiveFailed: playlistItemId ? undefined : nextLiveVersion,
      onFailover: playlistItemId ? undefined : nextVersion,
      stream: engine?.stream,

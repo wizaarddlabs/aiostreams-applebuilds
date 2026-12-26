@@ -1,16 +1,16 @@
 diff --git a/packages/web/src/components/shell/input-setup.tsx b/packages/web/src/components/shell/input-setup.tsx
-index 99b7f23..069c66d 100644
+index 9f8141f..561760e 100644
 --- a/packages/web/src/components/shell/input-setup.tsx
 +++ b/packages/web/src/components/shell/input-setup.tsx
-@@ -5,6 +5,7 @@ import type { AnyRouter } from '@tanstack/react-router';
- import { Button } from '@aiostreams/ui/button';
+@@ -6,6 +6,7 @@ import { Button } from '@aiostreams/ui/button';
  import { Modal } from '@aiostreams/ui/modal';
+ import { tvLayout } from '@/lib/device';
  import { currentHost } from '@/lib/hosts';
 +import { appleTv } from '@/lib/hosts/shell/bridge';
  import {
    actionText,
    activate,
-@@ -19,6 +20,7 @@ import {
+@@ -20,6 +21,7 @@ import {
    moveTo,
    navigationBack,
    onAction,
@@ -18,7 +18,7 @@ index 99b7f23..069c66d 100644
    openMenu,
    pageTop,
    regainFocus,
-@@ -41,7 +43,9 @@ interface History {
+@@ -42,7 +44,9 @@ interface History {
  
  /** Back where no page takes it: out of a navigation a move led into, up to the page's top and into a TV's navigation, out of a field, out of full screen, then a page back. */
  function back(history: History): boolean {

@@ -298,19 +298,19 @@ index 7a32bf1..736e3dd 100644
      "credit.ffmpeg": "读取所有文件，并解码 Apple TV 没有解码器的格式。",
      "credit.dav1d": "在 FFmpeg 中解码 AV1。",
 diff --git a/packages/web/src/lib/input/focus.ts b/packages/web/src/lib/input/focus.ts
-index 7e043c1..dcf20ae 100644
+index de4bf31..a38f20f 100644
 --- a/packages/web/src/lib/input/focus.ts
 +++ b/packages/web/src/lib/input/focus.ts
-@@ -386,6 +386,7 @@ function nearest(
+@@ -398,6 +398,7 @@ function nearest(
      : candidates(root, from, rect, dir);
    for (const el of els) {
      if (el === from || el.contains(from) || from.contains(el)) continue;
 +    if (skippedDown(el, from, dir)) continue;
      const to = rectOf(el);
      const way = distance(rect, to, dir);
-     if (way && (way.inLine || !list || list.contains(el)))
-@@ -601,6 +602,13 @@ function entry(to: HTMLElement, from: HTMLElement): HTMLElement {
-   }
+     if (way) scored.push({ ...way, el, rect: to });
+@@ -616,6 +617,13 @@ function entry(to: HTMLElement, from: HTMLElement): HTMLElement {
+   if (named) return named;
    const group = to.closest(GROUP);
    if (!group || group.contains(from)) return to;
 +  // Home's rows on a TV are entered where focus lies across the way from them, from a row, the
@@ -323,7 +323,7 @@ index 7e043c1..dcf20ae 100644
    // From another group, as from one row to the next, the one beside it.
    if (from.closest(GROUP) && !to.closest('[data-nav-resume]')) return to;
    const last = lastIn.get(group);
-@@ -642,8 +650,21 @@ function wrapped(from: HTMLElement, dir: Direction): HTMLElement | null {
+@@ -657,8 +665,21 @@ function wrapped(from: HTMLElement, dir: Direction): HTMLElement | null {
  const GROUP = '[data-nav-group]';
  const lastIn = new WeakMap<Element, HTMLElement>();
  
@@ -346,7 +346,7 @@ index 7e043c1..dcf20ae 100644
    for (let group = el.closest(GROUP); group;) {
      lastIn.set(group, el);
      group = group.parentElement?.closest(GROUP) ?? null;
-@@ -1002,7 +1023,8 @@ export function move(dir: Direction): boolean {
+@@ -1007,7 +1028,8 @@ export function move(dir: Direction): boolean {
    const back =
      lastMove?.to === from &&
      lastMove.dir === OPPOSITE[dir] &&
@@ -356,7 +356,7 @@ index 7e043c1..dcf20ae 100644
        ? lastMove.from
        : null;
    bars = new Map();
-@@ -1016,6 +1038,33 @@ export function move(dir: Direction): boolean {
+@@ -1021,6 +1043,33 @@ export function move(dir: Direction): boolean {
      const inside = nearest(within, from, dir);
      if (inside && entered.contains(inside)) near = inside;
    }
@@ -387,7 +387,7 @@ index 7e043c1..dcf20ae 100644
 +      if (short && long && short.gap < long.gap) near = between;
 +    }
 +  }
-   near ??= intoPanel(from, dir) ?? nearest(within, from, dir);
+   near ??= nearest(within, from, dir);
    const wait = waitsFor(within, rectOf(from), near, dir);
    bars = null;
 diff --git a/packages/web/src/styles.css b/packages/web/src/styles.css

@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/app/settings/interface.tsx b/packages/web/src/app/settings/interface.tsx
-index b5fd808..6dc7760 100644
+index 7044d5d..d47f106 100644
 --- a/packages/web/src/app/settings/interface.tsx
 +++ b/packages/web/src/app/settings/interface.tsx
 @@ -1,6 +1,7 @@

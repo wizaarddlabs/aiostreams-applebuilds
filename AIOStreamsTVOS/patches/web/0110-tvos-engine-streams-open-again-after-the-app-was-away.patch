@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/app/player/page.tsx b/packages/web/src/app/player/page.tsx
-index ecf634b..7bfe82f 100644
+index 4d0a415..3dc6ab2 100644
 --- a/packages/web/src/app/player/page.tsx
 +++ b/packages/web/src/app/player/page.tsx
 @@ -48,7 +48,7 @@ import type { EngineStream } from '@/lib/streams';
@@ -11,7 +11,7 @@ index ecf634b..7bfe82f 100644
  import { useFeature } from '@/lib/jellyfin/server-info';
  import {
    leaveFullscreen,
-@@ -172,6 +172,8 @@ interface PlayerProps {
+@@ -173,6 +173,8 @@ interface PlayerProps {
    onQuality?(bitrate: number, positionMs: number): void;
    /** Loads the version again from there. */
    onReload?(positionMs: number): void;
@@ -20,7 +20,7 @@ index ecf634b..7bfe82f 100644
  }
  
  /**
-@@ -259,6 +261,14 @@ export function PlayerPage({
+@@ -260,6 +262,14 @@ export function PlayerPage({
      (at: number) => setRestart((r) => ({ at, n: (r?.n ?? 0) + 1 })),
      []
    );
@@ -35,7 +35,7 @@ index ecf634b..7bfe82f 100644
    const [covered, setCovered] = React.useState(true);
    const sources = local ? [local.source!] : playableSources(info.data);
    const source = named ? sources.find((s) => s.Id === named) : sources[0];
-@@ -283,7 +293,16 @@ export function PlayerPage({
+@@ -284,7 +294,16 @@ export function PlayerPage({
    const youTube = useYouTubeStream(youTubeId);
    const fromEngine =
      !playing && !local && !!source && streamsFromEngine(source);
@@ -53,7 +53,7 @@ index ecf634b..7bfe82f 100644
    const engineStream = playing?.engine?.stream;
    React.useEffect(() => () => engineStream?.close(), [engineStream]);
    const opened = engine.opened;
-@@ -388,6 +407,7 @@ export function PlayerPage({
+@@ -389,6 +408,7 @@ export function PlayerPage({
              mini={mini}
              onQuality={changeQuality}
              onReload={reload}
@@ -61,7 +61,7 @@ index ecf634b..7bfe82f 100644
            />
          </VersionPickerProvider>
        ) : loading ? null : (
-@@ -872,6 +892,7 @@ function Player({
+@@ -880,6 +900,7 @@ function Player({
    mini,
    onQuality,
    onReload,
@@ -69,7 +69,7 @@ index ecf634b..7bfe82f 100644
  }: PlayerProps) {
    const { client, user } = useSession();
    const video = React.useRef<HTMLVideoElement>(null);
-@@ -1008,6 +1029,13 @@ function Player({
+@@ -1031,6 +1052,13 @@ function Player({
      () => engine?.stream?.onCorrupt(() => onReload?.(position.current())),
      [engine, onReload, position]
    );
@@ -84,10 +84,10 @@ index ecf634b..7bfe82f 100644
    React.useEffect(() => {
      if (started) noteStarted(item.Id!);
 diff --git a/packages/web/src/lib/hosts/shell/bridge.ts b/packages/web/src/lib/hosts/shell/bridge.ts
-index a0e1a68..1adb88e 100644
+index 4d2c8da..a3bca9c 100644
 --- a/packages/web/src/lib/hosts/shell/bridge.ts
 +++ b/packages/web/src/lib/hosts/shell/bridge.ts
-@@ -204,6 +204,11 @@ export type ShellMessage =
+@@ -226,6 +226,11 @@ export type ShellMessage =
    | { type: 'stream-failed'; id: string; reason: string }
    | { type: 'stream-corrupt'; id: string }
    | { type: 'stream-stats'; id: string; stats: StreamStats }
@@ -99,7 +99,7 @@ index a0e1a68..1adb88e 100644
    | {
        type: 'torrent-scraped';
        request: string;
-@@ -314,6 +319,15 @@ function olderPlayer({
+@@ -336,6 +341,15 @@ function olderPlayer({
    }
  }
  

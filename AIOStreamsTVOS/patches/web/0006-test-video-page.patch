@@ -169,10 +169,10 @@ index 0000000..0359330
 +  );
 +}
 diff --git a/packages/web/src/lib/app-links.ts b/packages/web/src/lib/app-links.ts
-index 4cfb2c4..7a150e0 100644
+index 095edec..c076478 100644
 --- a/packages/web/src/lib/app-links.ts
 +++ b/packages/web/src/lib/app-links.ts
-@@ -78,6 +78,11 @@ export function parseAppLink(raw: string): AppLink | null {
+@@ -81,6 +81,11 @@ export function parseAppLink(raw: string): AppLink | null {
      }
      case 'search':
        return { kind: 'route', path: to.search(param(query, 'q') ?? undefined) };
@@ -185,7 +185,7 @@ index 4cfb2c4..7a150e0 100644
        const url = param(query, 'url');
        const start = Number(param(query, 'start'));
 diff --git a/packages/web/src/lib/paths.ts b/packages/web/src/lib/paths.ts
-index a76e229..5cbcce7 100644
+index 90a5697..943b98e 100644
 --- a/packages/web/src/lib/paths.ts
 +++ b/packages/web/src/lib/paths.ts
 @@ -52,6 +52,8 @@ export const to = {

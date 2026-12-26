@@ -1,11 +1,12 @@
 diff --git a/packages/web/src/app/settings/streaming.tsx b/packages/web/src/app/settings/streaming.tsx
-index 11ca310..c3d7c58 100644
+index 55e7e15..337b6bf 100644
 --- a/packages/web/src/app/settings/streaming.tsx
 +++ b/packages/web/src/app/settings/streaming.tsx
-@@ -10,11 +10,13 @@ import { Textarea } from '@aiostreams/ui/textarea';
+@@ -10,11 +10,14 @@ import { Textarea } from '@aiostreams/ui/textarea';
  import { formatBytes, formatSpeed } from '@aiostreams/ui/core/format';
  import { touchScreen } from '@/lib/device';
  import { currentHost } from '@/lib/hosts';
++import { appleTv } from '@/lib/hosts/shell/bridge';
 +import { tvText } from '@/lib/hosts/shell/tvos-text';
  import {
    settings,
@@ -16,7 +17,7 @@ index 11ca310..c3d7c58 100644
    P2P_UPLOADS,
    VPN_KINDS,
    type VpnKind,
-@@ -346,19 +348,28 @@ export function StreamingCard() {
+@@ -353,19 +356,28 @@ export function StreamingCard() {
            onValueChange={setUsenet}
          />
        )}
@@ -51,7 +52,7 @@ index 11ca310..c3d7c58 100644
        )}
        {torrents && (
 diff --git a/packages/web/src/lib/hosts/shell/streams.ts b/packages/web/src/lib/hosts/shell/streams.ts
-index cd9688c..05560c0 100644
+index 367097b..2257be1 100644
 --- a/packages/web/src/lib/hosts/shell/streams.ts
 +++ b/packages/web/src/lib/hosts/shell/streams.ts
 @@ -1,5 +1,5 @@
@@ -70,7 +71,7 @@ index cd9688c..05560c0 100644
  
  let opened = 0;
  
-@@ -151,7 +151,12 @@ export function engineSettings() {
+@@ -156,7 +156,12 @@ export function engineSettings() {
    const network = settings.engine.network.read();
    return {
      upload: upload < 0 ? null : upload,

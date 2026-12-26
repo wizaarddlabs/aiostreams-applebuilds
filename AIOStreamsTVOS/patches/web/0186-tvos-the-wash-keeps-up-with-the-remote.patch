@@ -1,8 +1,8 @@
 diff --git a/packages/web/src/components/media/item-menu.tsx b/packages/web/src/components/media/item-menu.tsx
-index 0d77798..7253338 100644
+index ad917be..f160780 100644
 --- a/packages/web/src/components/media/item-menu.tsx
 +++ b/packages/web/src/components/media/item-menu.tsx
-@@ -223,6 +223,8 @@ export function ItemMenu({
+@@ -227,6 +227,8 @@ export function ItemMenu({
    const art = useArtTarget(target.item);
    const open = React.useContext(OpenMenu);
    const watched = {

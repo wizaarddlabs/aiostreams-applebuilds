@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/app/live-tv/_components/guide.tsx b/packages/web/src/app/live-tv/_components/guide.tsx
-index 4b12509..1b382ec 100644
+index 013983b..0a08aad 100644
 --- a/packages/web/src/app/live-tv/_components/guide.tsx
 +++ b/packages/web/src/app/live-tv/_components/guide.tsx
 @@ -25,11 +25,17 @@ const MIN_GAP = 5 * MINUTE;

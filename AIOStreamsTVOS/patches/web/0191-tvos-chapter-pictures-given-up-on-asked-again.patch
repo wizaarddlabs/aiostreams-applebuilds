@@ -1,8 +1,8 @@
 diff --git a/packages/web/src/lib/playback/thumbnails.ts b/packages/web/src/lib/playback/thumbnails.ts
-index c8dd8c1d..c7c9e795 100644
+index 938b52a..0254acc 100644
 --- a/packages/web/src/lib/playback/thumbnails.ts
 +++ b/packages/web/src/lib/playback/thumbnails.ts
-@@ -38,6 +38,13 @@ export interface ThumbnailFeed {
+@@ -21,6 +21,13 @@ export interface ThumbnailFeed {
  const ASK_MS = 80;
  /** How long a row waits on a picture before moving on without it. */
  const ROW_WAIT_MS = 5000;
@@ -16,7 +16,7 @@ index c8dd8c1d..c7c9e795 100644
  /** Pictures a row keeps for positions it no longer shows, for going back. */
  const ROW_KEPT = 16;
  /** How long an ask may still be answered, after the app drops it for a newer one. */
-@@ -81,6 +88,8 @@ export function thumbnailFeed(
+@@ -64,6 +71,8 @@ export function thumbnailFeed(
    let kept = new Map<number, Thumbnail>();
    const keptDone = new Set<number>();
    const keptSkipped = new Set<number>();
@@ -25,7 +25,7 @@ index c8dd8c1d..c7c9e795 100644
    const addresses: BlobAddress[] = [];
    let asking: { ms: number; kept: boolean } | null = null;
    let askTimer: ReturnType<typeof setTimeout> | undefined;
-@@ -147,7 +156,15 @@ export function thumbnailFeed(
+@@ -132,7 +141,15 @@ export function thumbnailFeed(
      const toKeep = keptWanted.find(
        (p) => !keptDone.has(p) && !keptSkipped.has(p)
      );
@@ -42,7 +42,7 @@ index c8dd8c1d..c7c9e795 100644
    };
  
    const requests = open((thumbnail) => {
-@@ -217,6 +234,7 @@ export function thumbnailFeed(
+@@ -202,6 +219,7 @@ export function thumbnailFeed(
      keep(positions, focusMs = 0) {
        keptWanted = nearestFirst(positions, focusMs);
        keptSkipped.clear();
@@ -50,7 +50,7 @@ index c8dd8c1d..c7c9e795 100644
        askNext();
      },
      kept: () => (none ? null : kept),
-@@ -231,6 +249,7 @@ export function thumbnailFeed(
+@@ -216,6 +234,7 @@ export function thumbnailFeed(
      stop() {
        stopped = true;
        clearTimeout(timer);

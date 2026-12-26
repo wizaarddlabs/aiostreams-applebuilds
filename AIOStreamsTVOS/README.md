@@ -877,8 +877,8 @@ Back behaviour and the bundled-player path. It also means:
   while the row slides under it (`patches/web/0013-tvos-rows-move-focus.patch`). Keys and a
   gamepad elsewhere keep the page's own behaviour.
 - Up and Down scroll a popover that holds only text, such as a biography's or an overview's **More**.
-  Focus stays on **More** as it opens, outside the popover, so the step scrolled nothing before
-  (`patches/web/0163-tvos-text-popover-scrolls-with-up-and-down.patch`).
+  Focus stays on **More** as it opens, outside the popover, so the step scrolled nothing before.
+  AIOStreams does this itself since 2.39.3.
 - The home page's library rows start loading a screen before they come into view
   (`patches/web/0016-tvos-home-rows-start-a-screen-ahead.patch`).
 - A library row on Home, and each part of a collection, shows its first 10 titles and a **See all**
@@ -1054,7 +1054,7 @@ dynamic frameworks that Xcode embeds in the app; nothing else in the app may bri
 own, or it takes the engine's symbols.
 
 `AIOSTREAMS_DIR=/path/to/AIOStreams bash scripts/fetch-web.sh` builds from a checkout you already have
-instead, and `AIOSTREAMS_REF=<branch, tag or commit>` picks what to fetch (by default `7cde9051`, AIOStreams' `main` on 2026-12-23 (2.39.2), with the apps' torrent and usenet engine at v1.2.12, the commit the patches are made against; the build workflow takes the same unless run by hand with another). The script applies the patches in
+instead, and `AIOSTREAMS_REF=<branch, tag or commit>` picks what to fetch (by default `02fe7e49`, AIOStreams' `main` on 2026-12-25 (2.39.3), with the apps' torrent and usenet engine at v1.2.12, the commit the patches are made against; the build workflow takes the same unless run by hand with another). The script applies the patches in
 `patches/web/` for the build and takes them out again after it, so that repo is left as it was;
 `AIOSTREAMS_PATCHES=0` builds without them. They are described above: the TV's names,
 hidden settings, focus, scrolling and home rows (Posing as the Android TV app). A patch that no longer applies

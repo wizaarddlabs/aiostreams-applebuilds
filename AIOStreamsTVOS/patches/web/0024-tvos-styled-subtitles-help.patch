@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/app/settings/subtitles.tsx b/packages/web/src/app/settings/subtitles.tsx
-index 73ba9bb..339befa 100644
+index 81eac01..caec221 100644
 --- a/packages/web/src/app/settings/subtitles.tsx
 +++ b/packages/web/src/app/settings/subtitles.tsx
 @@ -34,6 +34,8 @@ import {
@@ -24,7 +24,7 @@ index 73ba9bb..339befa 100644
  const subtitleTypeOptions = (): { value: SubtitleType; label: string }[] => [
    { value: 'normal', label: t`Full` },
    { value: 'sdh', label: t`SDH, with sounds described` },
-@@ -312,7 +320,11 @@ export function SubtitlesSection() {
+@@ -314,7 +322,11 @@ export function SubtitlesSection() {
          <Switch
            side="right"
            label={t`Apply to styled subtitles too`}

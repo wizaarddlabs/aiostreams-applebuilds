@@ -1,8 +1,8 @@
 diff --git a/packages/web/src/components/media/media-row/index.tsx b/packages/web/src/components/media/media-row/index.tsx
-index 021b878..7b0da48 100644
+index 36dca12..730a84e 100644
 --- a/packages/web/src/components/media/media-row/index.tsx
 +++ b/packages/web/src/components/media/media-row/index.tsx
-@@ -91,15 +91,20 @@ export function MediaRow({
+@@ -90,15 +90,20 @@ export function MediaRow({
        </Slide>
      ));
    const card = (child: React.ReactNode, i: number) => {

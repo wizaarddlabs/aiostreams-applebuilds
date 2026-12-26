@@ -176,7 +176,7 @@ index 0000000..7bc342b
 +  );
 +}
 diff --git a/packages/web/src/features/trailers/preview.tsx b/packages/web/src/features/trailers/preview.tsx
-index f1a90a1..895a723 100644
+index 25e6f7d..5fe810e 100644
 --- a/packages/web/src/features/trailers/preview.tsx
 +++ b/packages/web/src/features/trailers/preview.tsx
 @@ -30,6 +30,7 @@ import {
@@ -212,7 +212,7 @@ index f1a90a1..895a723 100644
    full,
    several,
    onShown,
-@@ -558,25 +563,38 @@ function PlayedPreview({
+@@ -559,25 +564,38 @@ function PlayedPreview({
    }, [error, failed, name]);
  
    // Drawn a pixel past the hole, so rounding never leaves a seam.
@@ -270,7 +270,7 @@ index f1a90a1..895a723 100644
    const setFrame = useLatest(player.setFrame);
    React.useEffect(() => {
      if (host) setFrame.current?.(placed);
-@@ -590,7 +608,8 @@ function PlayedPreview({
+@@ -591,7 +609,8 @@ function PlayedPreview({
    useVideoHole(
      host && shown && !full && !over ? hole : null,
      radius,

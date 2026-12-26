@@ -1,8 +1,8 @@
 diff --git a/packages/web/src/lib/hosts/shell/player.ts b/packages/web/src/lib/hosts/shell/player.ts
-index 8d7f765..4373620 100644
+index 7525bb3..4279c73 100644
 --- a/packages/web/src/lib/hosts/shell/player.ts
 +++ b/packages/web/src/lib/hosts/shell/player.ts
-@@ -603,6 +603,8 @@ export function playerSettings() {
+@@ -599,6 +599,8 @@ export function playerSettings() {
        upscalingFullHD: video.upscalingFullHD.read(),
        // Live channels upscaled, from the next one tuned to.
        upscalingLive: video.upscalingLive.read(),

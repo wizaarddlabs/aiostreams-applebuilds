@@ -232,7 +232,7 @@ index 7a139ed..1db6bab 100644
    return (
      <FollowContext.Provider value={follow}>
 diff --git a/packages/web/src/features/trailers/preview.tsx b/packages/web/src/features/trailers/preview.tsx
-index 39fa644..f1a90a1 100644
+index 4d788a6..25e6f7d 100644
 --- a/packages/web/src/features/trailers/preview.tsx
 +++ b/packages/web/src/features/trailers/preview.tsx
 @@ -10,6 +10,7 @@ import {
@@ -464,7 +464,7 @@ index 39fa644..f1a90a1 100644
    );
    const [fit] = useSetting(settings.video.fit);
    // Without it, the app's player keeps the last style it was sent.
-@@ -393,10 +525,37 @@ function PlayedPreview({
+@@ -394,10 +526,37 @@ function PlayedPreview({
    );
    const shown = started && flowing && !error;
    useShown(shown, onShown);
@@ -504,7 +504,7 @@ index 39fa644..f1a90a1 100644
  
    // Drawn a pixel past the hole, so rounding never leaves a seam.
    const placed = React.useMemo<VideoFrame | null>(
-@@ -553,11 +712,15 @@ function EmbeddedPreview({
+@@ -554,11 +713,15 @@ function EmbeddedPreview({
              : undefined;
        if (state === PLAYING) setPlaying(true);
        else if (state === ENDED) latest.current.onEnded();
@@ -523,7 +523,7 @@ index 39fa644..f1a90a1 100644
      autoplay: '1',
      mute: muted ? '1' : '0',
 diff --git a/packages/web/src/lib/hosts/shell/player.ts b/packages/web/src/lib/hosts/shell/player.ts
-index 1a53199..ab0d4c9 100644
+index 2ae1707..f8ebaa6 100644
 --- a/packages/web/src/lib/hosts/shell/player.ts
 +++ b/packages/web/src/lib/hosts/shell/player.ts
 @@ -16,6 +16,7 @@ import {
@@ -534,7 +534,7 @@ index 1a53199..ab0d4c9 100644
  import type { Span } from '@/lib/subtitles/align';
  import {
    ownTrackLabel,
-@@ -160,6 +161,10 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
+@@ -161,6 +162,10 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
        // directly, which reads the captions a trailer file carries (AIOStreamsTVOS).
        // eslint-disable-next-line lingui/no-unlocalized-strings -- an id prefix
        ...(played.source.Id?.startsWith('trailer:') && { trailer: true }),

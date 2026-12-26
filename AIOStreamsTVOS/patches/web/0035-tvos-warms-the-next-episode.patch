@@ -1,8 +1,8 @@
 diff --git a/packages/web/src/features/player/next-episode.tsx b/packages/web/src/features/player/next-episode.tsx
-index 82e12685..c86baed2 100644
+index a2637ec..3b3cbeb 100644
 --- a/packages/web/src/features/player/next-episode.tsx
 +++ b/packages/web/src/features/player/next-episode.tsx
-@@ -5,6 +5,7 @@ import { toast } from 'sonner';
+@@ -5,6 +5,7 @@ import { toast } from '@/lib/toast';
  import { useQueryClient } from '@tanstack/react-query';
  import { tvLayout } from '@/lib/device';
  import { useSession } from '@/lib/jellyfin/session';
@@ -25,10 +25,10 @@ index 82e12685..c86baed2 100644
    React.useEffect(() => {
      if (!queues) return;
 diff --git a/packages/web/src/lib/hosts/shell/player.ts b/packages/web/src/lib/hosts/shell/player.ts
-index b81f870f..4f1a58d1 100644
+index 514e8e1..0952c59 100644
 --- a/packages/web/src/lib/hosts/shell/player.ts
 +++ b/packages/web/src/lib/hosts/shell/player.ts
-@@ -466,7 +466,17 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
+@@ -467,7 +467,17 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
            if (next) load(next, true);
            else send('player-unqueue');
          }

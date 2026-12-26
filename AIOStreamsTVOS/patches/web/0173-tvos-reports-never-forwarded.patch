@@ -1,9 +1,9 @@
 diff --git a/packages/web/src/components/send-report.tsx b/packages/web/src/components/send-report.tsx
-index c6201e2d..919161c6 100644
+index 50363e2..a718dc4 100644
 --- a/packages/web/src/components/send-report.tsx
 +++ b/packages/web/src/components/send-report.tsx
 @@ -6,6 +6,7 @@ import { Modal } from '@aiostreams/ui/modal';
- import { Switch } from '@aiostreams/ui/switch';
+ import { Switch } from '@/components/switch';
  import { Textarea } from '@aiostreams/ui/textarea';
  import { currentHost, type Host } from '@/lib/hosts';
 +import { appleTv } from '@/lib/hosts/shell/bridge';

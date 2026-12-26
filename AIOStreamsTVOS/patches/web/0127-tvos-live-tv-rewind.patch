@@ -1,8 +1,8 @@
 diff --git a/packages/web/src/app/settings/player.tsx b/packages/web/src/app/settings/player.tsx
-index f46d9e3..5fb2d3f 100644
+index c9cb29d..edf418d 100644
 --- a/packages/web/src/app/settings/player.tsx
 +++ b/packages/web/src/app/settings/player.tsx
-@@ -47,8 +47,10 @@ import {
+@@ -48,8 +48,10 @@ import {
    VOLUME_STEPS,
    CACHE_SIZES,
    HDR_TONE_MAPS,
@@ -13,7 +13,7 @@ index f46d9e3..5fb2d3f 100644
    type PlayerBack,
    type PlayerEngine,
    type PipWindow,
-@@ -79,6 +81,7 @@ export function PlayerSection() {
+@@ -91,6 +93,7 @@ export function PlayerSection() {
        {options.includes('background-play') && <LeavingCard />}
        <ControlsCard />
        <VideoCard />
@@ -21,7 +21,7 @@ index f46d9e3..5fb2d3f 100644
        {options.includes('mpv-folder') && (
          <SettingsCard name="mpv" title="mpv">
            <SettingsRow
-@@ -605,6 +608,40 @@ function LiveUpscalingSwitch() {
+@@ -619,6 +622,40 @@ function LiveUpscalingSwitch() {
    );
  }
  
@@ -415,10 +415,10 @@ index 613a152..f874d54 100644
            )}
          </div>
 diff --git a/packages/web/src/lib/hosts/shell/bridge.ts b/packages/web/src/lib/hosts/shell/bridge.ts
-index cf96060..1adb88e 100644
+index a3bca9c..1d0cdaa 100644
 --- a/packages/web/src/lib/hosts/shell/bridge.ts
 +++ b/packages/web/src/lib/hosts/shell/bridge.ts
-@@ -56,6 +56,8 @@ export type ShellMessage =
+@@ -57,6 +57,8 @@ export type ShellMessage =
        subtitle?: string | null;
        fullscreen?: boolean;
        passthrough?: boolean;
@@ -428,10 +428,10 @@ index cf96060..1adb88e 100644
        /** From a player whose subtitles the page draws. */
        videoWidth?: number;
 diff --git a/packages/web/src/lib/hosts/shell/player.ts b/packages/web/src/lib/hosts/shell/player.ts
-index df4ae3e..3f72710 100644
+index 4279c73..786c381 100644
 --- a/packages/web/src/lib/hosts/shell/player.ts
 +++ b/packages/web/src/lib/hosts/shell/player.ts
-@@ -232,6 +232,11 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
+@@ -233,6 +233,11 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
                ...(m.passthrough !== undefined && {
                  passthrough: m.passthrough,
                }),
@@ -443,7 +443,7 @@ index df4ae3e..3f72710 100644
              });
              if (idle === undefined || !adopting) return;
              adopting = false;
-@@ -361,6 +366,9 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
+@@ -362,6 +367,9 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
      },
      setSubtitleDelay: (subtitleDelayMs) =>
        send('player-set', { subtitleDelayMs }),
@@ -453,7 +453,7 @@ index df4ae3e..3f72710 100644
      skipAhead: has('skips')
        ? (skips) => send('player-skips', { segments: skips })
        : undefined,
-@@ -598,6 +606,8 @@ export function playerSettings() {
+@@ -599,6 +607,8 @@ export function playerSettings() {
        upscalingFullHD: video.upscalingFullHD.read(),
        // Live channels upscaled, from the next one tuned to.
        upscalingLive: video.upscalingLive.read(),
@@ -779,7 +779,7 @@ index 736e3dd..72a2bf8 100644
  } as const;
  /* eslint-enable lingui/no-unlocalized-strings */
 diff --git a/packages/web/src/lib/playback/controller.ts b/packages/web/src/lib/playback/controller.ts
-index 3292d5f..57dcdd1 100644
+index 79f2b62..0bda78f 100644
 --- a/packages/web/src/lib/playback/controller.ts
 +++ b/packages/web/src/lib/playback/controller.ts
 @@ -7,7 +7,7 @@ import type { SubtitleStyle, VideoFit } from '@/lib/settings';
@@ -804,10 +804,10 @@ index 3292d5f..57dcdd1 100644
  
  /**
 diff --git a/packages/web/src/lib/playback/engine.ts b/packages/web/src/lib/playback/engine.ts
-index 29010aa..649b6b7 100644
+index 0fb051a..5eac06a 100644
 --- a/packages/web/src/lib/playback/engine.ts
 +++ b/packages/web/src/lib/playback/engine.ts
-@@ -88,6 +88,7 @@ export type EngineState = Partial<
+@@ -90,6 +90,7 @@ export type EngineState = Partial<
      | 'passthrough'
      | 'stream'
      | 'pictureInPicture'
@@ -815,7 +815,7 @@ index 29010aa..649b6b7 100644
    >
  >;
  
-@@ -174,6 +175,8 @@ export interface PlayerEngine {
+@@ -176,6 +177,8 @@ export interface PlayerEngine {
    /** The server's subtitles once more arrive, those it opened with first. */
    setSubtitles(subtitles: ServerSubtitle[]): void;
    setSubtitleDelay?(ms: number): void;
@@ -825,10 +825,10 @@ index 29010aa..649b6b7 100644
    skipAhead?(skips: PlannedSkip[]): void;
    setStyle?(style: EngineStyle): void;
 diff --git a/packages/web/src/lib/playback/use-player.ts b/packages/web/src/lib/playback/use-player.ts
-index fa669b5..2985513 100644
+index de74af2..65dc7e2 100644
 --- a/packages/web/src/lib/playback/use-player.ts
 +++ b/packages/web/src/lib/playback/use-player.ts
-@@ -530,11 +530,13 @@ export function usePlayer(
+@@ -532,11 +532,13 @@ export function usePlayer(
    React.useEffect(() => {
      const read = engine.thumbnails;
      // A live stream has no seek bar, and opening it again can take the
@@ -844,7 +844,7 @@ index fa669b5..2985513 100644
        opts.thumbnails === false
      )
        return;
-@@ -665,6 +667,14 @@ export function usePlayer(
+@@ -669,6 +671,14 @@ export function usePlayer(
      sound: engine.sound,
      fit: engine.fits,
      retry,

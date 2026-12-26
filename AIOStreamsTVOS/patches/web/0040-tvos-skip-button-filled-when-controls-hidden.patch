@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/features/player/controls.tsx b/packages/web/src/features/player/controls.tsx
-index a514e89..3998300 100644
+index 3c56c97..3dd6477 100644
 --- a/packages/web/src/features/player/controls.tsx
 +++ b/packages/web/src/features/player/controls.tsx
 @@ -19,6 +19,7 @@ import { cn } from '@aiostreams/ui/core/styling';
@@ -10,7 +10,7 @@ index a514e89..3998300 100644
  import type { PlayerController } from '@/lib/playback/controller';
  import { settings, useSetting } from '@/lib/settings';
  import { delayNotice, syncNotice } from '@/lib/subtitles/delay';
-@@ -918,7 +919,12 @@ function SkipSegment({
+@@ -922,7 +923,12 @@ function SkipSegment({
      >
        <PlayerAction
          primary

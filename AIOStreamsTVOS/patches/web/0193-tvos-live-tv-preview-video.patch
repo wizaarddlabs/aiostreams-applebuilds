@@ -1,5 +1,5 @@
 diff --git a/packages/web/src/features/player/mini-player.tsx b/packages/web/src/features/player/mini-player.tsx
-index cf38920..b9af282 100644
+index f5f2d6d..72466b4 100644
 --- a/packages/web/src/features/player/mini-player.tsx
 +++ b/packages/web/src/features/player/mini-player.tsx
 @@ -5,6 +5,7 @@ import { LoadingSpinner } from '@aiostreams/ui/loading-spinner';
@@ -18,7 +18,7 @@ index cf38920..b9af282 100644
  } from '@/lib/playback/session';
  import { setDockedVideoShown, useDock } from '@/lib/playback/dock';
  import { useVideoHole, type Box } from '@/lib/playback/video-hole';
-@@ -291,7 +293,49 @@ export function MiniPlayer(props: MiniPlayerProps) {
+@@ -292,7 +294,49 @@ export function MiniPlayer(props: MiniPlayerProps) {
      return () => clearTimeout(timer);
    }, [room]);
    if (dock) return <DockedPlayer {...props} dock={dock} />;
@@ -69,7 +69,7 @@ index cf38920..b9af282 100644
  }
  
  /**
-@@ -687,6 +731,7 @@ function DockedPlayer({
+@@ -688,6 +732,7 @@ function DockedPlayer({
    onVideoPlace,
  }: MiniPlayerProps & { dock: HTMLElement }) {
    const box = useBoxOf(dock);
@@ -77,7 +77,7 @@ index cf38920..b9af282 100644
    const loading = useLoading(player);
    const shown = !error && !loading && box.width > 0;
    const radius = React.useMemo(
-@@ -700,21 +745,23 @@ function DockedPlayer({
+@@ -701,21 +746,23 @@ function DockedPlayer({
      () => ({
        ...box,
        draggable: false,
