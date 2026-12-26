@@ -14,8 +14,6 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
     /// Where a drag of the small video started.
     private var dragFrom: CGPoint?
     private let thumbnails = ThumbnailStore()
-    /// The stats the page's player asks for, over the video.
-    private let stats = StatsLabel()
     private let levels = Levels()
     private let bridge = Bridge()
     private lazy var voice = VoiceSearch { [weak self] message in self?.bridge.send(message) }
@@ -65,8 +63,6 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
         stage.view.frame = root.bounds
         stage.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         root.addSubview(stage.view)
-        // Over the video and under the page, which is clear where the video shows.
-        root.addSubview(stats)
         levels.install(in: root)
 
         page.isSeeThrough = true
@@ -136,10 +132,6 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
             pip.automaticEnabled = on
         }
         player.inPictureInPicture = { [weak self] in self?.pictureInPicture?.takesVideo == true }
-        player.statsOverlay = { [weak self] shown in
-            guard let self else { return }
-            self.stats.show(shown ? self.engine : nil)
-        }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
             await self?.offerUpdate()
@@ -524,6 +516,9 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
             player.diagnostics,
             "",
             AppLog.recent,
+            "",
+            "Stream engine log:",
+            EngineHost.recentLog.joined(separator: "\n"),
             "",
             "Renderer log:",
             Crashes.rendererLog,

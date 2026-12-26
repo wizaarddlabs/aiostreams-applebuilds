@@ -24,6 +24,13 @@ targets:
       - path: AIOStreams/Sources
       # ASS subtitles handed to the page, as the Apple TV app does.
       - path: AIOStreamsTVOS/App/Player/PageASS.swift
+      # And what else both apps do the same: the file's subtitle index, tags left in text subtitles, whether
+      # a stream is live, how playback keeps up, and AVPlayer's own subtitle lines.
+      - path: AIOStreamsTVOS/App/Player/SubtitleIndex.swift
+      - path: AIOStreamsTVOS/App/Player/SubtitleTags.swift
+      - path: AIOStreamsTVOS/App/Player/LiveHLS.swift
+      - path: AIOStreamsTVOS/App/Player/PlaybackHealth.swift
+      - path: AIOStreamsTVOS/App/Player/NativeCaptions.swift
       - path: AIOStreams/Assets.xcassets
       # The app's own alerts and permission prompts, in the web app's languages.
       - path: AIOStreams/Localization

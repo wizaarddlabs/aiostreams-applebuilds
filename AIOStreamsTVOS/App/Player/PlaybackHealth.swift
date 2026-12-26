@@ -1,4 +1,8 @@
+#if canImport(AetherHost)
 import AetherHost
+#else
+import AetherEngineFeatures
+#endif
 import Foundation
 
 /**
@@ -10,6 +14,8 @@ import Foundation
  * - The picture fell behind: the buffer stays full while dropped frames climb.
  *
  * Fed the engine's 1 Hz telemetry; covers one file, from its load.
+ *
+ * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 struct PlaybackHealth {
     /// How far back the recent figures look.
@@ -132,7 +138,7 @@ struct PlaybackHealth {
             causes.append(objectAudio
                 ? "likely the engine's producer near real time with the Atmos objects rendered (Object audio on); "
                     + "the source then reads slowly too, so its rate says little"
-                : "likely the engine's producer near real time on this Apple TV; "
+                : "likely the engine's producer near real time on this device; "
                     + "the source then reads slowly too, so its rate says little")
         } else if let source, let video, video > 0, source < video * 0.95 {
             causes.append("ran out of data: the source delivered \(Self.mbps(source)) for a \(Self.mbps(video)) video")

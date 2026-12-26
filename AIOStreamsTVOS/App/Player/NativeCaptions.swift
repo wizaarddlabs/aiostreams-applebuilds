@@ -1,5 +1,9 @@
 import AVFoundation
+#if canImport(AetherHost)
+import AetherHost
+#else
 import AetherEngineFeatures
+#endif
 
 /// The subtitle lines of a stream AVPlayer plays itself (a remote HLS stream's renditions, on the
 /// engine's bypass route), read with a legible output that holds AVPlayer's own rendering back, so

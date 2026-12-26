@@ -43,8 +43,23 @@ final class AssRenderer {
         self.renderer = renderer
         // The fonts a file embeds are handed over by the engine, not read out of the track.
         ass_set_extract_fonts(library, 0)
+        // libass's errors (levels 0 and 1) go in the log; its notes, as each font it picks, would fill it.
+        ass_set_message_cb(library, { level, format, arguments, _ in
+            guard level <= 1, let format, let arguments else { return }
+            let length = 512
+            var text = [CChar](repeating: 0, count: length)
+            vsnprintf(&text, length, format, arguments)
+            AppLog.warn("subtitles", "libass: \(String(cString: text))")
+        }, nil)
+        // What it keeps of drawn text, which has no limit of ours otherwise: heavy typesetting fills it.
+        ass_set_cache_limits(renderer, 0, Self.cacheMB)
+        // The page's Size goes on what looks like dialogue, so signs and other typesetting keep the size and
+        // place the script gave them, rather than growing over the picture.
+        ass_set_selective_style_override_enabled(renderer, Int32(ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE.rawValue))
         Self.setFonts(renderer)
     }
+
+    private static let cacheMB: Int32 = 64
 
     deinit {
         let (library, renderer, track) = (library, renderer, track)
@@ -62,7 +77,7 @@ final class AssRenderer {
     }
 
     /// The page's Size and Position, as the official apps apply them to ASS (mpv's
-    /// `sub-ass-override=scale`): text scaled by `scale`, and lines the script doesn't place moved
+    /// `sub-ass-override=scale`): dialogue scaled by `scale`, and lines the script doesn't place moved
     /// to `position`, 0 at the bottom of the picture to 100 at the top. Placed signs stay put.
     func setLayout(scale: Double, position: Double) {
         queue.async { [self] in
@@ -85,7 +100,8 @@ final class AssRenderer {
             guard let track = ass_new_track(library) else { return }
             // Real files write ReadOrder 0 on every event, so `feed` tells what's new instead.
             ass_set_check_readorder(track, 0)
-            var bytes = Array(header.utf8)
+            // An MKV's header is often NUL-terminated, and libass reads it as a C string.
+            var bytes = Array(header.replacingOccurrences(of: "\0", with: "").utf8)
             bytes.withUnsafeMutableBufferPointer { buffer in
                 buffer.withMemoryRebound(to: CChar.self) {
                     ass_process_codec_private(track, $0.baseAddress, Int32($0.count))

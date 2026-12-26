@@ -135,15 +135,15 @@ final class Bridge: NSObject {
             pip: true,
             // Built with TrueHD Atmos and DTS:X height channels, which links LibTrueHD (the page's credits).
             heightChannels: \(AppInfo.heightChannels),
-            // What the page may ask of the player, and the settings it shows for it. The stats overlay
-            // is the app's own, drawn over the video, and Picture in Picture is AVKit's, over
-            // AetherEngine. No passthrough: iOS sends Dolby over AirPlay or HDMI itself. No buffer
+            // What the page may ask of the player, and the settings it shows for it. The page draws the
+            // stats itself from the numbers the app sends (sendsStats), and Picture in Picture is AVKit's,
+            // over AetherEngine. No passthrough: iOS sends Dolby over AirPlay or HDMI itself. No buffer
             // size: the player sizes its buffer itself.
             player: {
               // anyFormat: AetherEngine opens any container and codec, so a server sends the file itself
               // (device-profile.ts) rather than converting what a browser's video couldn't play, as upstream's
               // Apple app and the Apple TV app say.
-              features: ['audio', 'chapters', 'headers', 'upscaling', 'stats', 'pictureInPicture', 'miniPlayer', 'anyFormat'],
+              features: ['audio', 'chapters', 'headers', 'upscaling', 'stats', 'sendsStats', 'pictureInPicture', 'miniPlayer', 'anyFormat', 'skips'],
               options: [
                 'hardware-decoding',
                 'dolby-vision',

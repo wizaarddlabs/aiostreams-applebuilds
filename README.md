@@ -104,7 +104,6 @@ The Apple TV app is mickey2266's [AIOStreamsTVOS](https://github.com/mickey2266/
 
 ## Not done yet
 
-- **Stats overlay.** mpv's stats pages have no AetherEngine equivalent here.
 - **Desktop-only settings.** Cards such as mpv config, video output and audio devices may still show; the app answers each with an empty list.
 
 ## Updating

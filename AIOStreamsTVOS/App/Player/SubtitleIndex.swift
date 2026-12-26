@@ -14,6 +14,8 @@ import Foundation
  * With every line from the start, the page's match sees the whole file, so it settles in a moment and
  * finds a subtitle timed for another frame rate, whose drift a few minutes of lines hide. The player's
  * own decode gives a picture subtitle's lines only as it plays, with ends it can still change.
+ *
+ * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 enum SubtitleIndex {
     /// One of the file's subtitle tracks, in file order, and when its lines show, in milliseconds.
@@ -520,7 +522,7 @@ private final class RangeReader {
 
     /// Up to `length` bytes from `offset`, fewer at the end of the file.
     func read(_ offset: UInt64, _ length: Int) async throws -> [UInt8] {
-        // A file that was left (`AetherPlayer.subtitleIndex`) stops here, between its requests.
+        // A file that was left stops here, between its requests.
         try Task.checkCancellation()
         guard length > 0 else { return [] }
         requests += 1

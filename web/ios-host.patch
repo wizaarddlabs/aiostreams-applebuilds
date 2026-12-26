@@ -21,6 +21,22 @@ index 1cc322452..bdfb3519f 100644
        return speed ? `${of} · ${formatSpeed(speed)}` : of;
    }
  }
+diff --git a/packages/web/src/app/link/page.tsx b/packages/web/src/app/link/page.tsx
+index d50473a8d..9319a8791 100644
+--- a/packages/web/src/app/link/page.tsx
++++ b/packages/web/src/app/link/page.tsx
+@@ -420,8 +420,9 @@ function PlayedLink({
+     prefs,
+     subtitleStyle,
+     stream,
+-    // Reading ahead for pictures would fetch the release out of order.
+-    thumbnails: stream ? false : undefined,
++    // Reading ahead for pictures would fetch the release out of order. The iOS app makes them only
++    // from what its player already holds of it, which fetches nothing.
++    thumbnails: stream && currentHost().name !== 'ios-app' ? false : undefined,
+   });
+   const position = useLatest(() => player.playhead.positionMs);
+   React.useEffect(
 diff --git a/packages/web/src/app/live-tv/_components/guide.tsx b/packages/web/src/app/live-tv/_components/guide.tsx
 index 013983b71..a21195a1c 100644
 --- a/packages/web/src/app/live-tv/_components/guide.tsx
@@ -427,6 +443,21 @@ index 7b0049d54..8100edbcb 100644
 +    </div>
 +  );
 +}
+diff --git a/packages/web/src/app/player/page.tsx b/packages/web/src/app/player/page.tsx
+index 4d0a415c4..dd6837a45 100644
+--- a/packages/web/src/app/player/page.tsx
++++ b/packages/web/src/app/player/page.tsx
+@@ -1016,7 +1016,9 @@ function Player({
+     onLiveFailed: playlistItemId ? undefined : nextLiveVersion,
+     onFailover: playlistItemId ? undefined : nextVersion,
+     stream: engine?.stream,
+-    thumbnails: engine ? false : undefined,
++    // Reading ahead for pictures would fetch the release out of order. The iOS app makes them only
++    // from what its player already holds of it, which fetches nothing.
++    thumbnails: engine && currentHost().name !== 'ios-app' ? false : undefined,
+     prefs,
+     subtitleStyle,
+     launched,
 diff --git a/packages/web/src/app/settings/about.tsx b/packages/web/src/app/settings/about.tsx
 index dbf77ce29..800f3c0c0 100644
 --- a/packages/web/src/app/settings/about.tsx
@@ -1471,6 +1502,32 @@ index 8cf7907fa..93168dd09 100644
      </div>
    );
  }
+diff --git a/packages/web/src/features/player/next-episode.tsx b/packages/web/src/features/player/next-episode.tsx
+index a2637ec68..b2c390fe1 100644
+--- a/packages/web/src/features/player/next-episode.tsx
++++ b/packages/web/src/features/player/next-episode.tsx
+@@ -4,6 +4,7 @@ import React from 'react';
+ import { toast } from '@/lib/toast';
+ import { useQueryClient } from '@tanstack/react-query';
+ import { tvLayout } from '@/lib/device';
++import { currentHost } from '@/lib/hosts';
+ import { useSession } from '@/lib/jellyfin/session';
+ import { usePlaybackInfoOptions } from '@/lib/jellyfin/playback-info';
+ import {
+@@ -406,7 +407,12 @@ export function useUpNextPrompt({
+ 
+   // A player with a playlist of its own gets what plays next once this plays.
+   const queueNext = useLatest(player.queueNext);
+-  const queues = !!player.queueNext && player.state.started;
++  const queues =
++    !!player.queueNext &&
++    player.state.started &&
++    // The iOS app only warms what's next, from when the countdown to it comes up; dismissed,
++    // the warm is dropped.
++    (currentHost().name !== 'ios-app' || shown);
+   const canQueue = queues && autoplay && !asksFirst(stillWatching);
+   React.useEffect(() => {
+     if (!queues) return;
 diff --git a/packages/web/src/features/player/options.tsx b/packages/web/src/features/player/options.tsx
 index d21c4b14f..a44bfe6b4 100644
 --- a/packages/web/src/features/player/options.tsx
@@ -2113,10 +2170,10 @@ index 8ec8e3c3a..7e428ac22 100644
        return tizenAppHost;
      case 'webos':
 diff --git a/packages/web/src/lib/hosts/shell/ios.ts b/packages/web/src/lib/hosts/shell/ios.ts
-index db494a560..a31f5976c 100644
+index db494a560..c3911bd00 100644
 --- a/packages/web/src/lib/hosts/shell/ios.ts
 +++ b/packages/web/src/lib/hosts/shell/ios.ts
-@@ -1,38 +1,70 @@
+@@ -1,38 +1,69 @@
  import { t } from '@lingui/core/macro';
 -import type { StatusColumn } from '..';
 -import { youTubeResolver } from '@/lib/hosts/youtube';
@@ -2197,8 +2254,7 @@ index db494a560..a31f5976c 100644
  
 +/**
 + * The iOS app: the page over AetherEngine, which draws the video beneath it. Its player's features
-+ * and settings are the ones the app declares (`AppFacts.player`): the stats overlay is the app's
-+ * own, drawn over the video (player-stats-overlay), and Picture in Picture is AVKit's, over
++ * and settings are the ones the app declares (`AppFacts.player`). Picture in Picture is AVKit's, over
 + * AetherEngine, which the P shortcut toggles.
 + */
  export const iosHost = appHost({
@@ -2207,7 +2263,7 @@ index db494a560..a31f5976c 100644
    get app() {
      return {
        id: 'ios',
-@@ -42,37 +74,48 @@ export const iosHost = appHost({
+@@ -42,37 +73,48 @@ export const iosHost = appHost({
        // eslint-disable-next-line lingui/no-unlocalized-strings -- how the server lists sign-ins
        clientName: 'AIOStreams iOS',
        version: appBridge()?.version,
@@ -2483,7 +2539,7 @@ index 000000000..622cb02cf
 +    } satisfies Partial<PlayerEngine>);
 +  };
 diff --git a/packages/web/src/lib/hosts/shell/player.ts b/packages/web/src/lib/hosts/shell/player.ts
-index 0bdb08c47..f5c14a595 100644
+index 0bdb08c47..0afef3806 100644
 --- a/packages/web/src/lib/hosts/shell/player.ts
 +++ b/packages/web/src/lib/hosts/shell/player.ts
 @@ -15,7 +15,7 @@ import {
@@ -2600,7 +2656,25 @@ index 0bdb08c47..f5c14a595 100644
      togglePictureInPicture: has('pictureInPicture')
        ? () => shell.send({ type: 'pip' })
        : undefined,
-@@ -561,10 +595,23 @@ export function playerSettings() {
+@@ -466,7 +500,16 @@ export const appEngine: EngineFactory = (emit, { launched }) => {
+           if (next) load(next, true);
+           else send('player-unqueue');
+         }
+-      : undefined,
++      : currentHost().name === 'ios-app'
++        ? // The iOS app plays in the page, which loads what plays next itself once this ends. Told it
++          // once the countdown to it comes up (next-episode.tsx), the app fetches its first bytes then,
++          // so it opens without waiting for them; nothing named drops the fetch.
++          (next) =>
++            send(
++              'player-warm',
++              next ? { url: next.url, headers: next.headers } : {}
++            )
++        : undefined,
+   };
+ };
+ 
+@@ -561,10 +604,23 @@ export function playerSettings() {
      dolbyVision: video.dolbyVision.read(),
      dialogueBoost: audio.dialogueBoost.read(),
      nightMode: audio.nightMode.read(),
@@ -2770,6 +2844,30 @@ index 0fb051a5a..53d4b0789 100644
    /** Stretches the page skips, which a player fetching ahead can leave out, or offers to, which it can fetch past early. */
    skipAhead?(skips: PlannedSkip[]): void;
    setStyle?(style: EngineStyle): void;
+diff --git a/packages/web/src/lib/playback/now-playing.ts b/packages/web/src/lib/playback/now-playing.ts
+index a7c9501f7..f8fb6d832 100644
+--- a/packages/web/src/lib/playback/now-playing.ts
++++ b/packages/web/src/lib/playback/now-playing.ts
+@@ -55,10 +55,16 @@ export function useNowPlaying(
+   const imdb = (item.Type === 'Episode' ? show.data : item)?.ProviderIds?.Imdb;
+   const title = itemTitle(item);
+   const subtitle = itemSubtitle(item) || null;
++  // On iOS, the movie's or show's poster: the lock screen's square crops a backdrop to its
++  // middle. An episode's is its show's (iOS app, as on the Apple TV).
+   const artwork =
+-    backdropUrl(client, item, { maxWidth: 960 }) ??
+-    landscapeUrl(client, item, { maxWidth: 320 }) ??
+-    posterUrl(client, item, { maxWidth: 200 });
++    currentHost().name === 'ios-app'
++      ? (posterUrl(client, item, { maxWidth: 600 }) ??
++        backdropUrl(client, item, { maxWidth: 960 }) ??
++        landscapeUrl(client, item, { maxWidth: 320 }))
++      : (backdropUrl(client, item, { maxWidth: 960 }) ??
++        landscapeUrl(client, item, { maxWidth: 320 }) ??
++        posterUrl(client, item, { maxWidth: 200 }));
+   const { started, paused, durationMs, rate } = player.state;
+   const { playhead } = player;
+   const hasNext = !!actions.onNext;
 diff --git a/packages/web/src/lib/playback/player-choice.ts b/packages/web/src/lib/playback/player-choice.ts
 index 85f4792dc..88e8a21c5 100644
 --- a/packages/web/src/lib/playback/player-choice.ts
@@ -2786,6 +2884,82 @@ index 85f4792dc..88e8a21c5 100644
      platforms: ['ios', 'tvos', 'macos'],
    },
    {
+diff --git a/packages/web/src/lib/playback/subtitle-timing.ts b/packages/web/src/lib/playback/subtitle-timing.ts
+index 38978a4d6..57b1ead56 100644
+--- a/packages/web/src/lib/playback/subtitle-timing.ts
++++ b/packages/web/src/lib/playback/subtitle-timing.ts
+@@ -13,6 +13,7 @@ import {
+   SUBTITLE_DELAY_LIMIT_MS,
+ } from '@/lib/subtitles/delay';
+ import { useLatest } from '@/hooks/use-latest';
++import { appLog } from '@/lib/hosts/shell/bridge';
+ import type {
+   PlayerController,
+   PlayerState,
+@@ -147,6 +148,31 @@ export function useSubtitleTiming({
+     [syncing, waiting, tracks, lang, index]
+   );
+ 
++  /* eslint-disable lingui/no-unlocalized-strings -- the iOS app's own log, untranslated */
++  // Why an added subtitle is synced or not, into the app's report.
++  const syncNote =
++    !shown || !(shownServer || shownTrack?.external)
++      ? null
++      : !engine.watchLines
++        ? 'the player gives no line times'
++        : waiting
++          ? "waiting for the file's subtitle index"
++          : reference
++            ? `matching against track ${reference}`
++            : `no full text or PGS subtitle of the file's own to match against (${
++                tracks
++                  .filter((t) => t.type === 'subtitle' && !t.external)
++                  .map(
++                    (t) =>
++                      `${t.id} ${t.codec ?? 'no codec'} ${t.lang ?? 'no language'}${t.forced ? ' forced' : ''}${t.title ? ` "${t.title}"` : ''}`
++                  )
++                  .join(', ') || 'none'
++              })`;
++  React.useEffect(() => {
++    if (syncNote) appLog('info', `[sync] ${shown}: ${syncNote}`);
++  }, [syncNote, shown]);
++  /* eslint-enable lingui/no-unlocalized-strings */
++
+   React.useEffect(() => {
+     if (!shown || !engine.setSubtitleDelay) return;
+     const ms = savedSubtitleDelay(sourceId, delayKey(tracks, shown))?.ms ?? 0;
+@@ -188,6 +214,8 @@ export function useSubtitleTiming({
+     let stop = () => {};
+     let first = true;
+     const report = (outcome: SyncOutcome) => {
++      // eslint-disable-next-line lingui/no-unlocalized-strings -- the iOS app's own log
++      appLog('info', `[sync] ${shown}: ${JSON.stringify(outcome)}`);
+       setSyncWaiting(false);
+       setSyncOutcome({ subtitle: shown, outcome });
+     };
+@@ -229,7 +257,11 @@ export function useSubtitleTiming({
+     };
+     setSyncWaiting(asked);
+     const waited = setTimeout(() => setSyncWaiting(false), ASKED_WAIT_MS);
+-    latestRead.current(shown)?.then(
++    const reading = latestRead.current(shown);
++    // eslint-disable-next-line lingui/no-unlocalized-strings -- the iOS app's own log
++    if (!reading)
++      appLog('info', `[sync] ${shown}: no text of the added subtitle to match`);
++    reading?.then(
+       (text) => {
+         if (stopped) return;
+         const cues = parseSubtitle(text);
+@@ -238,7 +270,8 @@ export function useSubtitleTiming({
+           cues,
+           SUBTITLE_DELAY_LIMIT_MS,
+           () => playhead.positionMs,
+-          asked
++          asked,
++          (note) => appLog('info', `[sync] ${shown}: ${note}`)
+         );
+         const taker = (lines: Span[]) => take(sync, text, lines);
+         taker(history.lines);
 diff --git a/packages/web/src/lib/playback/thumbnails.ts b/packages/web/src/lib/playback/thumbnails.ts
 index 938b52a84..99b842567 100644
 --- a/packages/web/src/lib/playback/thumbnails.ts
@@ -3026,6 +3200,36 @@ index 0fe303bff..59627491d 100644
      pip: device<boolean>('aiostreams-web-app-pip', true, undefined, [
        'aiostreams-android-pip',
      ]),
+diff --git a/packages/web/src/lib/subtitles/auto-sync.ts b/packages/web/src/lib/subtitles/auto-sync.ts
+index 6a1c43c67..dfc30f394 100644
+--- a/packages/web/src/lib/subtitles/auto-sync.ts
++++ b/packages/web/src/lib/subtitles/auto-sync.ts
+@@ -172,7 +172,9 @@ export class SubtitleSync {
+     private readonly target: Span[],
+     private readonly limitMs: number,
+     private readonly positionMs: () => number,
+-    asked = false
++    asked = false,
++    /** Told what each try found, for the iOS app's log. */
++    private readonly onTry?: (note: string) => void
+   ) {
+     this.patience = asked ? SURE_LINES : GIVE_UP_LINES;
+   }
+@@ -194,6 +196,14 @@ export class SubtitleSync {
+       return null;
+     this.triedAt = this.received;
+     const found = alignSubtitles(reference, this.target, this.limitMs);
++    /* eslint-disable lingui/no-unlocalized-strings -- the iOS app's own log */
++    this.onTry?.(
++      `try with ${reference.length} of ${count} lines, ${(reference[0].startMs / 1000).toFixed(1)}-${(reference.at(-1)!.endMs / 1000).toFixed(1)} s, at ${(this.positionMs() / 1000).toFixed(1)} s: ` +
++        (found
++          ? `delay ${found.delayMs} ms, ratio ${found.ratio.toFixed(4)}, ${found.confident ? 'sure' : 'not sure'}`
++          : 'no speech to match')
++    );
++    /* eslint-enable lingui/no-unlocalized-strings */
+     const last = this.last;
+     this.last = found;
+     if (!found?.confident) {
 diff --git a/packages/web/src/locales/ar.po b/packages/web/src/locales/ar.po
 index 849d3c936..4c6d75499 100644
 --- a/packages/web/src/locales/ar.po

@@ -19,6 +19,8 @@ import Foundation
  * playlists as `video/mp2t` or `application/octet-stream`. A media playlist is
  * live without `#EXT-X-ENDLIST`; a master playlist is judged by its first
  * variant.
+ *
+ * Built into both apps from here (the iPhone and iPad app's project.yml lists it).
  */
 enum LiveHLS {
     struct Verdict {
@@ -30,7 +32,7 @@ enum LiveHLS {
     /// The load waits for the check, so each request gets `longest` in all, redirects included, rather
     /// than 6 s for each wait between bytes (a master playlist's variant is a second request). One that
     /// runs out is "not live", as an unread one always was: a live HLS that AVPlayer then gives up on
-    /// is loaded again as live (`AetherPlayer.failed`).
+    /// is loaded again as live.
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = longest
@@ -44,7 +46,15 @@ enum LiveHLS {
     /// How much of an answer is read before it's known not to be a playlist.
     private static let sniffBytes = 1024
     /// AVPlayer's, which the stream's server already takes, where the page names no user agent.
+    #if os(tvOS)
     private static let userAgent = "AppleCoreMedia/1.0.0 (Apple TV; tvOS)"
+    #else
+    private static let userAgent = "AppleCoreMedia/1.0.0 (iPhone; iOS)"
+    #endif
+
+    private struct Failure: LocalizedError {
+        let errorDescription: String?
+    }
 
     private enum Answer {
         case playlist(String, URL)
@@ -144,7 +154,7 @@ enum LiveHLS {
         // The rest of a video's answer is never wanted; cancelling the task closes the request.
         defer { bytes.task.cancel() }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw ProtocolError("HTTP \(http.statusCode)")
+            throw Failure(errorDescription: "HTTP \(http.statusCode)")
         }
         let type = response.mimeType ?? "no type"
         if response.expectedContentLength > Int64(maxBytes) {

@@ -255,7 +255,7 @@ enum AppInfo {
     }
 }
 
-/// JPEGs of keyframes the page shows over the seek bar, served at `/thumbnail/...`.
+/// JPEGs of the keyframes the page shows over the seek bar, by the second.
 final class ThumbnailStore: @unchecked Sendable {
     private let lock = NSLock()
     private var images: [String: Data] = [:]
@@ -265,8 +265,7 @@ final class ThumbnailStore: @unchecked Sendable {
     func put(_ path: String, _ data: Data) {
         lock.lock()
         defer { lock.unlock() }
-        images[path] = data
-        order.append(path)
+        if images.updateValue(data, forKey: path) == nil { order.append(path) }
         while order.count > limit { images[order.removeFirst()] = nil }
     }
 

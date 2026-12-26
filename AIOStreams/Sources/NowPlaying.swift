@@ -7,6 +7,15 @@ import UIKit
 final class NowPlaying {
     var onKey: ([String: Any]) -> Void = { _ in }
 
+    /// Where the video is, as the page has it.
+    struct Reading {
+        var seconds: Double = 0
+        var duration: Double?
+        var isLive = false
+        var speed: Double = 1
+    }
+    var reading: () -> Reading = { .init() }
+
     private let engine: AetherEngine
     private var info: [String: Any] = [:]
     private var artworkURL: String?
@@ -42,9 +51,13 @@ final class NowPlaying {
 
     func update(playing: Bool) {
         guard !info.isEmpty else { return }
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = engine.currentTime
-        if engine.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = engine.duration }
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
+        let now = reading()
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = now.seconds
+        // A live channel shows as live, rather than with a bar over what has played.
+        info[MPNowPlayingInfoPropertyIsLiveStream] = now.isLive
+        info[MPMediaItemPropertyPlaybackDuration] = now.isLive ? nil : now.duration
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? now.speed : 0.0
+        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = !now.isLive
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
     }
@@ -57,6 +70,13 @@ final class NowPlaying {
             self.info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
         }
+    }
+
+    /// The interval asked for, such as Siri's "skip ahead 2 minutes", or 10 s.
+    nonisolated private static func skipMs(_ event: MPRemoteCommandEvent) -> Double {
+        guard let interval = (event as? MPSkipIntervalCommandEvent)?.interval, interval.isFinite, interval > 0
+        else { return 10_000 }
+        return interval * 1000
     }
 
     private func register() {
@@ -74,9 +94,9 @@ final class NowPlaying {
         center.nextTrackCommand.addTarget { _ in press(["action": "next"]) }
         center.previousTrackCommand.addTarget { _ in press(["action": "previous"]) }
         center.skipForwardCommand.preferredIntervals = [10]
-        center.skipForwardCommand.addTarget { _ in press(["action": "skip", "offset": 10_000]) }
+        center.skipForwardCommand.addTarget { press(["action": "skip", "offset": Self.skipMs($0)]) }
         center.skipBackwardCommand.preferredIntervals = [10]
-        center.skipBackwardCommand.addTarget { _ in press(["action": "skip", "offset": -10_000]) }
+        center.skipBackwardCommand.addTarget { press(["action": "skip", "offset": -Self.skipMs($0)]) }
         center.changePlaybackPositionCommand.addTarget { event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             return press(["action": "seek", "position": event.positionTime * 1000])
