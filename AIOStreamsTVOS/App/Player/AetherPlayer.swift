@@ -301,6 +301,9 @@ final class AetherPlayer {
         set { UserDefaults.standard.set(newValue, forKey: "player.heldSourceConnection") }
     }
 
+    /// ASS subtitles drawn by the page.
+    var pageASS: PageASS { subtitles.page }
+
     init(view: AetherPlayerView, subtitles: SubtitleOverlay) throws {
         EngineLogBook.install()
         engine = try AetherEngine()

@@ -22,6 +22,8 @@ targets:
     platform: iOS
     sources:
       - path: AIOStreams/Sources
+      # ASS subtitles handed to the page, as the Apple TV app does.
+      - path: AIOStreamsTVOS/App/Player/PageASS.swift
       - path: AIOStreams/Assets.xcassets
       # The app's own alerts and permission prompts, in the web app's languages.
       - path: AIOStreams/Localization

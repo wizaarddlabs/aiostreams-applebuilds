@@ -44,6 +44,9 @@ enum SubtitleFonts {
         "cursive": ("DancingScript", "DancingScript", "DancingScript", "DancingScript"),
     ]
 
+    /// Whether a name's face is the app's own, which the page can't find among the system's.
+    static func isBundled(_ name: String?) -> Bool { name.map { bundled[$0] != nil } ?? false }
+
     /// Dancing Script's weight axis, `wght`, and the weight its bold is drawn at.
     private static let weightAxis = 0x7767_6874
     private static let variableBoldWeight = 700.0

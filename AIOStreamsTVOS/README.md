@@ -480,7 +480,15 @@ shadow, box, size and position, in the units the page sends for mpv. Pictures (P
 keep the disc's look and place, drawn 20% under the disc's size at Normal and scaled by the
 page's subtitle size, which the player's controls step too.
 
-ASS and SSA go to libass (`App/Player/AssRenderer.swift`, from
+ASS and SSA are drawn by the renderer in the page, which has libass of its own, as upstream's Apple TV app has them
+(`App/Player/PageASS.swift` and `patches/web/0195-tvos-the-renderer-draws-ass-subtitles.patch`; the iPhone and iPad app
+builds the same file). It draws ahead of the video, at its frames, and has the graphics chip put the letters together,
+which heavy typesetting at 4K is slow without. The app reads the lines and says when, where and how bright: they go over
+with a number each, as many files number every line 0 and the renderer's libass takes a second one for a repeat, and the
+attached fonts as the track asks for them. The app's own libass, below, draws them where the page can't: before the page
+says it can, with the picture cropped or boxed, and in the app's own Casual and Cursive.
+
+The app's own is `App/Player/AssRenderer.swift` (from
 [swift-libass](https://github.com/mihai8804858/swift-libass)), as mpv drew them: the file's
 styles, positioning, animation, karaoke and drawings. Dialogue is drawn at the file's own
 size at the page's Normal and scaled by the page's subtitle size from there, as the Android app and mpv do; signs keep theirs. Fonts

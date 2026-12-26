@@ -6,9 +6,11 @@ import UIKit
  * (text as styled runs, and PGS, DVB and DVD pictures) and leaves the drawing
  * to the app.
  *
- * ASS and SSA tracks go to libass (`AssRenderer`), as mpv drew them, with the
- * file's own styles. When the page forces its style on them, libass puts it on
- * their dialogue, as mpv and the Android app do, and signs keep their own.
+ * ASS and SSA tracks go to libass, with the file's own styles. When the page
+ * forces its style on them, libass puts it on their dialogue, as mpv and the
+ * Android app do, and signs keep their own. The renderer's libass draws them,
+ * as upstream's Apple TV app has it (`PageASS`), and the app's own
+ * (`AssRenderer`) where the page can't (`pagePlace`).
  * Text tracks (SubRip, WebVTT and the rest) and pictures (PGS, DVB, DVD) are
  * the overlay's own drawing.
  *
@@ -28,7 +30,7 @@ final class SubtitleOverlay: UIView {
 
     /// Seconds; positive shows them later, as mpv's `sub-delay`.
     var delay: Double = 0 {
-        didSet { if delay != oldValue { refresh() } }
+        didSet { if delay != oldValue { refresh(); tellClock() } }
     }
 
     /**
@@ -95,6 +97,9 @@ final class SubtitleOverlay: UIView {
     private var assPieces: [UIImageView] = []
     /// The cues libass has had, by id, so a re-published list costs a lookup for each it has.
     private var givenIDs = Set<Int>()
+    /// ASS drawn by the renderer in the page.
+    let page = PageASS()
+    private var fonts: [FontAttachment] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -102,6 +107,8 @@ final class SubtitleOverlay: UIView {
         backgroundColor = .clear
         assView.isHidden = true
         addSubview(assView)
+        page.log = { EngineLogBook.note("[subtitles] \($0)") }
+        page.readyChanged = { [weak self] in self?.placeChanged() }
     }
 
     @available(*, unavailable)
@@ -109,7 +116,7 @@ final class SubtitleOverlay: UIView {
 
     func setCues(_ cues: [SubtitleCue]) {
         self.cues = cues
-        if assLoaded { giveCues() }
+        if assLoaded || page.isOpen { giveCues() }
         refresh()
         updateLink()
     }
@@ -120,7 +127,12 @@ final class SubtitleOverlay: UIView {
         for cue in cues where givenIDs.insert(cue.id).inserted {
             if let event = Self.event(cue) { events.append(event) }
         }
-        if !events.isEmpty { ass.add(events) }
+        guard !events.isEmpty else { return }
+        if page.isOpen {
+            page.feed(events.map { PageASS.Event(text: $0.text, start: $0.start, end: $0.end) })
+        } else {
+            ass.add(events)
+        }
     }
 
     /// A reading of the engine's clock, on the track's own time.
@@ -130,6 +142,7 @@ final class SubtitleOverlay: UIView {
         if runRate <= 0 || behind <= 0 || behind >= Self.readingJitter { time = seconds }
         clockBase = (seconds, CACurrentMediaTime())
         refresh()
+        tellClock()
     }
 
     /// The video plays at `rate` seconds of media a second, or doesn't (0): the display link runs the time
@@ -141,11 +154,17 @@ final class SubtitleOverlay: UIView {
         // Starts from where the subtitles are, not from a reading made before a pause.
         if next > 0 { clockBase = (time, CACurrentMediaTime()) }
         updateLink()
+        tellClock()
     }
 
-    /// Runs while the video plays and something is drawn: libass's track, or cues to show and remove.
+    /// The page runs on from it by itself.
+    private func tellClock() {
+        page.setClock(time - delay, rate: runRate)
+    }
+
+    /// Runs while the video plays and something is drawn here: libass's track, or cues to show and remove.
     private func updateLink() {
-        let wanted = runRate > 0 && window != nil && (assLoaded || !cues.isEmpty)
+        let wanted = runRate > 0 && window != nil && !page.isOpen && (assLoaded || !cues.isEmpty)
         guard wanted else {
             displayLink?.invalidate()
             displayLink = nil
@@ -170,7 +189,17 @@ final class SubtitleOverlay: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        updateLink()
+        placeChanged()
+    }
+
+    override var isHidden: Bool {
+        didSet { if isHidden != oldValue { placeChanged() } }
+    }
+
+    /// On screen or off it, which decides whether the page can draw ASS.
+    private func placeChanged() {
+        updateASS()
+        redraw()
     }
 
     /// What the display link calls, so it doesn't hold the overlay: it ends itself once the overlay is gone.
@@ -203,6 +232,7 @@ final class SubtitleOverlay: UIView {
         rawASS = raw
         assHeader = header
         // Another track's events and styles: start over.
+        page.close()
         if assLoaded {
             assLoaded = false
             ass.unload()
@@ -213,7 +243,10 @@ final class SubtitleOverlay: UIView {
 
     /// The playing file's attached fonts, for libass. A new set starts the track over with them.
     func setFonts(_ fonts: [FontAttachment]) {
-        guard ass.setFonts(fonts), assLoaded else { return }
+        self.fonts = fonts
+        page.setFonts(fonts.map { ($0.filename, $0.data) })
+        // The app's own libass gets them as it's loaded.
+        guard assLoaded, ass.setFonts(fonts) else { return }
         assLoaded = false
         updateASS()
         redraw()
@@ -230,6 +263,8 @@ final class SubtitleOverlay: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // The page draws full screen, and the app the mini player and boxed videos.
+        if libassHeader != nil, (pagePlace() != nil) != page.isOpen { updateASS() }
         refresh()
     }
 
@@ -242,20 +277,55 @@ final class SubtitleOverlay: UIView {
     private func updateASS() {
         // Whether libass draws decides whether the display link has anything to do.
         defer { updateLink() }
-        if let header = libassHeader {
+        if let header = libassHeader, let place = pagePlace() {
+            guard !page.isOpen else { return page.move(to: place) }
+            if assLoaded {
+                assLoaded = false
+                ass.unload()
+            }
+            givenIDs.removeAll()
+            page.open(header: header, ssa: assIsSSA, at: place)
+            giveCues()
+            tellClock()
+        } else if let header = libassHeader {
             guard !assLoaded else { return }
+            page.close()
             assLoaded = true
             givenIDs.removeAll()
+            ass.setFonts(fonts)
             ass.load(header: header)
             giveCues()
-        } else if assLoaded {
-            assLoaded = false
-            givenIDs.removeAll()
-            ass.unload()
+        } else {
+            page.close()
+            if assLoaded {
+                assLoaded = false
+                givenIDs.removeAll()
+                ass.unload()
+            }
         }
         hideASS()
         clearText()
         drawn = nil
+    }
+
+    /// SSA's events have a field ASS's haven't.
+    private var assIsSSA: Bool {
+        assHeader?.range(of: "[V4 Styles]", options: .caseInsensitive) != nil
+    }
+
+    /**
+     * Where the page would draw the track, or nil while it's the app's own to draw: the page can't yet, or the video
+     * isn't full screen or on screen; the picture is cropped, where the app's keeps dialogue clear of the sides
+     * (`ass_set_use_margins`); or the page's style is forced in a face that only the app has (Casual, Cursive).
+     */
+    private func pagePlace() -> PageASS.Place? {
+        guard page.isReady, !isHidden, alpha > 0, !cropped, let window else { return nil }
+        if look?.forceStyle == true, SubtitleFonts.isBundled(look?.font) { return nil }
+        let full = window.bounds, here = convert(bounds, to: window)
+        // To within a point.
+        guard here.insetBy(dx: -1, dy: -1).contains(full), full.insetBy(dx: -1, dy: -1).contains(here) else { return nil }
+        return PageASS.Place(rect: videoRect(), window: bounds.size, video: videoSize(), frameRate: videoFrameRate(),
+                             brightness: Double(dimming))
     }
 
     /// Removes the cues drawn as views, leaving libass's picture.
@@ -270,6 +340,10 @@ final class SubtitleOverlay: UIView {
     }
 
     private func refresh() {
+        if page.isOpen {
+            if let place = pagePlace() { page.move(to: place) }
+            return
+        }
         if assLoaded {
             renderASS()
             return

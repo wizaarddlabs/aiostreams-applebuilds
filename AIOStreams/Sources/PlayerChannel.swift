@@ -271,6 +271,7 @@ final class PlayerChannel {
         nowPlaying = NowPlaying(engine: engine)
         nowPlaying.onKey = { [weak self] key in self?.send(["type": "media-key", "key": key]) }
         observe()
+        overlay.page.send = send
     }
 
     // MARK: - From the engine
@@ -1011,6 +1012,8 @@ final class PlayerChannel {
             Task { await engine.seekToLiveEdge() }
         case "player-subtitle-add": addSubtitle(message)
         case "subtitle-file": addSubtitleFile(message)
+        // Whether the page can draw ASS subtitles itself (web/ios-host.patch).
+        case "player-ass-ready": overlay.page.setReady(JSON.flag(message["ready"]) == true)
         case "player-style": style(message)
         case "player-sync": sendAll()
         case "player-thumbnail": thumbnail(message)
@@ -1150,6 +1153,8 @@ final class PlayerChannel {
             }
         }
         if loadedURL != nil { stop() }
+        // The next page says so again.
+        overlay.page.setReady(false)
         nowPlaying.setItem(nil)
     }
 

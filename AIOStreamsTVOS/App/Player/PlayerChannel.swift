@@ -37,6 +37,7 @@ final class PlayerChannel: PlayerListener {
             send: send
         )
         player.listener = self
+        player.pageASS.send = send
     }
 
     /// A file is loaded, playing or paused.
@@ -122,6 +123,9 @@ final class PlayerChannel: PlayerListener {
                     replace: message.number("replace").map { Int($0) },
                     pageURL: url
                 )
+            // Whether the page can draw ASS subtitles itself (patches/web/0195).
+            case "player-ass-ready":
+                player.pageASS.setReady(message.flag("ready") == true)
             case "player-style":
                 player.setStyle(try PlayerProtocol.style(message))
             case "player-settings":

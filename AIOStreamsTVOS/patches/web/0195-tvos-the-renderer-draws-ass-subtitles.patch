@@ -1,0 +1,441 @@
+diff --git a/packages/web/src/lib/hosts/shell/android.ts b/packages/web/src/lib/hosts/shell/android.ts
+index 3d230ec..e2e380b 100644
+--- a/packages/web/src/lib/hosts/shell/android.ts
++++ b/packages/web/src/lib/hosts/shell/android.ts
+@@ -10,6 +10,7 @@ import { shellCrashReports } from './reports';
+ import { shellDownloads } from './downloads';
+ import { leaveOnSecondBack } from './leave';
+ import { shellStreams } from './streams';
++import { withPageAss } from './page-ass';
+ import { appEngine, keepSubtitleFont, setEngine } from './player';
+ import { shellUpdates } from './updates';
+ import { resolveYouTube } from './youtube';
+@@ -161,7 +162,7 @@ export const androidHost = appHost({
+     return appBridge()?.tv === true;
+   },
+   device: () => ({ id: appBridge()?.deviceId, name: appBridge()?.device }),
+-  player: appEngine,
++  player: withPageAss(appEngine),
+   // The Apple TV app has no updates of the Android app's: no section for it (AIOStreamsTVOS).
+   get updates() {
+     return appleTv() ? undefined : androidUpdates;
+diff --git a/packages/web/src/lib/hosts/shell/bridge.ts b/packages/web/src/lib/hosts/shell/bridge.ts
+index 1adb88e..86c7327 100644
+--- a/packages/web/src/lib/hosts/shell/bridge.ts
++++ b/packages/web/src/lib/hosts/shell/bridge.ts
+@@ -5,6 +5,7 @@ import type { LicenseList } from '@/lib/licenses';
+ import type { PlayerFeature } from '@/lib/playback/controller';
+ import type { TimeRange } from '@/lib/playback/playhead';
+ import type { Span } from '@/lib/subtitles/align';
++import type { AssEvent } from '@/lib/subtitles/libass';
+ import type {
+   FileChoice,
+   Network,
+@@ -31,6 +32,17 @@ export interface AppTrack {
+ /** What draws the video in the Mac app. */
+ export type VideoOutput = 'mpv' | 'system' | 'compatibility';
+ 
++/** Where the app's picture is, and how to draw on it. */
++export interface AssPlace {
++  /** In shares of the window; past its edges where the picture is cropped. */
++  picture: { x: number; y: number; width: number; height: number };
++  /** The video's own size, 0 until it's known. */
++  video: { width: number; height: number };
++  frameRate: number | null;
++  /** 1 for full, less over HDR. */
++  brightness: number;
++}
++
+ /** `external` marks what the player in its own window sends. */
+ export type ShellMessage =
+   | {
+@@ -65,6 +77,19 @@ export type ShellMessage =
+       frameRate?: number;
+     }
+   | { type: 'player-tracks'; tracks: AppTrack[]; external?: boolean }
++  /** An ASS track for the page to draw over the app's video, and what comes of it after (`page-ass.ts`). */
++  | { type: 'player-ass'; header: string; ssa: boolean; place: AssPlace }
++  | { type: 'player-ass-place'; place: AssPlace }
++  | { type: 'player-ass-events'; events: AssEvent[] }
++  | { type: 'player-ass-fonts'; paths: string[] }
++  | {
++      type: 'player-ass-clock';
++      positionMs: number;
++      rate: number;
++      /** When the app read it, as `Date.now` tells it. */
++      atMs: number;
++    }
++  | { type: 'player-ass-end' }
+   /** A line of the subtitle picked from the player's tracks, which a player that draws none hands over as it shows. */
+   | { type: 'player-subtitle-text'; text: string; durationMs: number }
+   /** When lines of the file's subtitle asked for with `player-subtitle-lines` show. */
+diff --git a/packages/web/src/lib/hosts/shell/page-ass.ts b/packages/web/src/lib/hosts/shell/page-ass.ts
+new file mode 100644
+index 0000000..be9b343
+--- /dev/null
++++ b/packages/web/src/lib/hosts/shell/page-ass.ts
+@@ -0,0 +1,199 @@
++import type { EngineFactory, PlayerEngine } from '@/lib/playback/engine';
++import { assHeader } from '@/lib/subtitles/ass-script';
++import {
++  assLayer,
++  hasNativeLibass,
++  type AssLayer,
++} from '@/lib/subtitles/libass';
++import { subtitleHeight, subtitleScale } from '@/lib/subtitles/style';
++import type {
++  LayerStart,
++  PictureSurface,
++  VideoClock,
++} from '@/lib/subtitles/surface';
++import { appBridge, appLog, type AssPlace, type ShellMessage } from './bridge';
++
++/** A clock sent longer ago than this was held up by more than the page being busy. */
++const LONGEST_HELD_MS = 2000;
++
++/**
++ * ASS and SSA drawn by the renderer's own libass, on a canvas over the app's video, as upstream's Apple app
++ * draws them: ahead of the video, on the graphics chip and at the video's own frames (AIOStreamsTVOS).
++ *
++ * The app reads the lines with the video and says when the page is to draw them (`player-ass`), as it knows
++ * where the picture is. It draws them itself where the page can't: in the mini player, for one.
++ */
++export const withPageAss =
++  (player: EngineFactory): EngineFactory =>
++  (emit, opts) => {
++    const inner = player(emit, opts);
++    if (opts.launched || !hasNativeLibass()) return inner;
++    const shell = appBridge()!;
++    const start: LayerStart = {
++      delayMs: 0,
++      height: subtitleHeight(),
++      scale: subtitleScale(),
++    };
++    let layer: AssLayer | null = null;
++    let canvas: HTMLElement | null = null;
++    let place: AssPlace | null = null;
++    let clock: VideoClock = { positionMs: 0, rate: 0 };
++    let clockAt = 0;
++    let clockMoved: ((clock: VideoClock) => void) | null = null;
++    let unsubscribe = () => {};
++
++    const positionMs = () =>
++      clock.positionMs + (performance.now() - clockAt) * clock.rate;
++
++    const surface: PictureSurface = {
++      box() {
++        const { innerWidth: w, innerHeight: h } = window;
++        const p = place?.picture ?? { x: 0, y: 0, width: 1, height: 1 };
++        return {
++          x: p.x * w,
++          y: p.y * h,
++          width: p.width * w,
++          height: p.height * h,
++        };
++      },
++      zIndex: () => 'auto',
++      insert(element) {
++        canvas = element;
++        document.body.prepend(element);
++      },
++      frames: () => () => {},
++      clock(changed) {
++        clockMoved = changed;
++        changed({ ...clock, positionMs: positionMs() });
++        return () => {
++          clockMoved = null;
++        };
++      },
++      watch(moved) {
++        window.addEventListener('resize', moved);
++        return () => window.removeEventListener('resize', moved);
++      },
++    };
++
++    const clear = () => {
++      layer?.destroy();
++      layer = canvas = place = null;
++    };
++
++    // Lines the script leaves unplaced sit in the part of a cropped picture that shows.
++    const height = () => {
++      const { y, height: tall } = place?.picture ?? { y: 0, height: 1 };
++      const below = Math.max(0, y + tall - 1);
++      const above = Math.max(0, -y);
++      if (!below && !above) return start.height;
++      return (below * 100 + start.height * (tall - below - above)) / tall;
++    };
++
++    const showPlace = (next: AssPlace) => {
++      place = next;
++      const { width, height: tall } = next.video;
++      clock = {
++        positionMs: positionMs(),
++        rate: clock.rate,
++        width: width || undefined,
++        height: tall || undefined,
++        frameRate: next.frameRate ?? undefined,
++      };
++      clockAt = performance.now();
++      if (!layer) return;
++      layer.place();
++      layer.setHeight(height());
++      clockMoved?.(clock);
++      dim();
++    };
++
++    // HDR's subtitle brightness, which multiplies the colours as the app's own drawing does.
++    const dim = () => {
++      if (canvas)
++        canvas.style.filter =
++          place && place.brightness < 1
++            ? `brightness(${place.brightness})`
++            : '';
++    };
++
++    const onShell = (m: ShellMessage) => {
++      switch (m.type) {
++        case 'player-ass': {
++          clear();
++          showPlace(m.place);
++          const failed = (error: unknown) => {
++            appLog('warn', `subtitles: libass failed: ${String(error)}`);
++            clear();
++            shell.send({ type: 'player-ass-ready', ready: false });
++          };
++          try {
++            layer = assLayer(
++              surface,
++              { header: assHeader(m.header, m.ssa) },
++              { ...start, height: height() },
++              failed
++            );
++            dim();
++          } catch (error) {
++            failed(error);
++          }
++          return;
++        }
++        case 'player-ass-place':
++          return showPlace(m.place);
++        case 'player-ass-events':
++          return layer?.addEvents(m.events);
++        case 'player-ass-fonts':
++          return layer?.addFontFiles?.(m.paths);
++        case 'player-ass-clock': {
++          // Sent as the app read it, so what it took to get here, the page being busy, is made up for.
++          const held = Math.min(
++            Math.max(0, Date.now() - m.atMs),
++            LONGEST_HELD_MS
++          );
++          clock = {
++            ...clock,
++            positionMs: m.positionMs + held * m.rate,
++            rate: m.rate,
++          };
++          clockAt = performance.now();
++          return clockMoved?.(clock);
++        }
++        case 'player-ass-end':
++          return clear();
++      }
++    };
++
++    const stop = () => {
++      unsubscribe();
++      unsubscribe = () => {};
++      clear();
++    };
++
++    // The player's own object, as it works some of its fields out when they're read.
++    const { load, close, setStyle } = inner;
++    return Object.assign(inner, {
++      load(next) {
++        stop();
++        unsubscribe = shell.subscribe(onShell);
++        shell.send({ type: 'player-ass-ready', ready: true });
++        load(next);
++      },
++      close() {
++        stop();
++        close();
++      },
++      setStyle(next) {
++        setStyle?.(next);
++        const { subtitleStyle: style } = next;
++        Object.assign(start, {
++          style,
++          height: next.height,
++          scale: subtitleScale(style),
++        });
++        layer?.setHeight(height());
++        layer?.setScale(start.scale);
++        if (style) layer?.setStyle?.(style);
++      },
++    } satisfies Partial<PlayerEngine>);
++  };
+diff --git a/packages/web/src/lib/subtitles/font-file.ts b/packages/web/src/lib/subtitles/font-file.ts
+index 1a809f9..1ad7aac 100644
+--- a/packages/web/src/lib/subtitles/font-file.ts
++++ b/packages/web/src/lib/subtitles/font-file.ts
+@@ -21,7 +21,7 @@ const files = fileStore<FontFile>('aiostreams-web-subtitle-font', 'fonts');
+ let face: Promise<FontFace | null> | null = null;
+ 
+ /** Loads the font file into the page the first time it is asked for. */
+-export function fontFileFamily(): string {
++export function loadFontFile(): Promise<FontFace | null> {
+   face ??= files
+     .all()
+     .then(async ([file]) => {
+@@ -31,6 +31,11 @@ export function fontFileFamily(): string {
+       return next;
+     })
+     .catch(() => null);
++  return face;
++}
++
++export function fontFileFamily(): string {
++  void loadFontFile();
+   return `"${FAMILY}", sans-serif`;
+ }
+ 
+diff --git a/packages/web/src/lib/subtitles/libass/index.ts b/packages/web/src/lib/subtitles/libass/index.ts
+index c380118..da06708 100644
+--- a/packages/web/src/lib/subtitles/libass/index.ts
++++ b/packages/web/src/lib/subtitles/libass/index.ts
+@@ -24,6 +24,8 @@ export interface AssLayer extends SubtitleLayer {
+   /** Events libass already has are skipped. */
+   addEvents(events: AssEvent[]): void;
+   addFonts(fonts: Uint8Array[]): void;
++  /** Font files the app wrote, by their paths, which only its own libass reads. */
++  addFontFiles?(paths: string[]): void;
+ }
+ 
+ export const canDrawAss = () => hasNativeLibass() || canRunJassub();
+diff --git a/packages/web/src/lib/subtitles/libass/native.ts b/packages/web/src/lib/subtitles/libass/native.ts
+index 4e54ffa..b84d37b 100644
+--- a/packages/web/src/lib/subtitles/libass/native.ts
++++ b/packages/web/src/lib/subtitles/libass/native.ts
+@@ -1,7 +1,8 @@
+ import type { SubtitleStyle } from '@/lib/settings';
+ import type { AssEvent, AssLayer, AssSource } from '.';
+ import { ASS_TEXT_HEADER } from '../ass-text';
+-import { MPV_OUTLINE, MPV_SHADOW } from '../style';
++import { loadFontFile } from '../font-file';
++import { MPV_OUTLINE, MPV_SHADOW, subtitleFontFamily } from '../style';
+ import type {
+   LayerStart,
+   Overlay,
+@@ -12,6 +13,7 @@ import type {
+ /** Colours as libass takes them: RGB, then an alpha that counts transparency. */
+ interface AssStyle {
+   how: 'none' | 'scale' | 'force';
++  fontFamily?: string;
+   color: number;
+   outlineColor: number;
+   backColor: number;
+@@ -26,6 +28,7 @@ interface NativeContext {
+   setTrack(data: Uint8Array, isWhole?: boolean): void;
+   addEvents(events: AssEvent[]): void;
+   addFonts(fonts: Uint8Array[]): void;
++  addFontFiles(paths: string[]): void;
+   setVideo(width: number, height: number, frameRate: number): void;
+   setDelay(ms: number): void;
+   setLinePosition(percent: number): void;
+@@ -54,6 +57,7 @@ function assStyle(style: SubtitleStyle, isText: boolean): AssStyle {
+   const box = style.backgroundOpacity > 0;
+   return {
+     how: isText || style.overrideStyled ? 'force' : 'scale',
++    fontFamily: subtitleFontFamily(style),
+     color: assColor(style.textColor),
+     outlineColor: assColor(style.outlineColor),
+     // Outside a box, libass draws the shadow in the back colour.
+@@ -88,7 +92,17 @@ export function nativeLayer(
+   context.setDelay(start.delayMs);
+   context.setLinePosition(start.height);
+   context.setFontScale(start.scale);
+-  if (start.style) context.setStyle(assStyle(start.style, isText));
++  let style: SubtitleStyle;
++  const showStyle = () => {
++    if (!destroyed) context.setStyle(assStyle(style, isText));
++  };
++  const setStyle = (next: SubtitleStyle) => {
++    style = next;
++    showStyle();
++    // The font is looked up as the style is set, so one that loads later needs it set again.
++    if (next.font === 'file') void loadFontFile().then(showStyle);
++  };
++  if (start.style) setStyle(start.style);
+   if ('url' in source)
+     void fetch(source.url)
+       .then((res) =>
+@@ -138,10 +152,11 @@ export function nativeLayer(
+     addFonts(fonts) {
+       if (fonts.length) context.addFonts(fonts);
+     },
++    addFontFiles: (paths) => context.addFontFiles(paths),
+     setDelay: (ms) => context.setDelay(ms),
+     setHeight: (percent) => context.setLinePosition(percent),
+     setScale: (scale) => context.setFontScale(scale),
+-    setStyle: (style) => context.setStyle(assStyle(style, isText)),
++    setStyle,
+     place() {
+       place();
+       resize();
+diff --git a/packages/web/src/lib/subtitles/style.ts b/packages/web/src/lib/subtitles/style.ts
+index 42489ab..72207dc 100644
+--- a/packages/web/src/lib/subtitles/style.ts
++++ b/packages/web/src/lib/subtitles/style.ts
+@@ -68,7 +68,7 @@ export const MPV_OUTLINE: Record<SubtitleOutline, number> = {
+ export const shownFont = (style: SubtitleStyle): SubtitleFont =>
+   style.font === 'file' && !style.fontFile ? 'default' : style.font;
+ 
+-/** The desktop app's fonts first, then the Android app's names for them. */
++/** What Windows and Apple call each, then Android. */
+ /* eslint-disable lingui/no-unlocalized-strings -- CSS font families */
+ const FONT_FAMILIES: Record<
+   Exclude<SubtitleFont, 'default' | 'file'>,
+@@ -77,12 +77,18 @@ const FONT_FAMILIES: Record<
+   'sans-serif': 'sans-serif',
+   serif: 'serif',
+   monospace: 'Consolas, Menlo, monospace',
+-  'serif-monospace': '"Courier New", serif-monospace, monospace',
+-  casual: '"Comic Sans MS", casual, sans-serif',
+-  cursive: '"Segoe Script", "Snell Roundhand", cursive',
++  'serif-monospace': '"Courier New", "Cutive Mono", serif-monospace, monospace',
++  casual: '"Comic Sans MS", "Chalkboard SE", "Coming Soon", casual, sans-serif',
++  cursive: '"Segoe Script", "Snell Roundhand", "Dancing Script", cursive',
+ };
+ /* eslint-enable lingui/no-unlocalized-strings */
+ 
++export function subtitleFontFamily(style: SubtitleStyle): string | undefined {
++  const font = shownFont(style);
++  if (font === 'default') return undefined;
++  return font === 'file' ? fontFileFamily() : FONT_FAMILIES[font];
++}
++
+ /** mpv's shadow offset, in the same units, from the outline's edge. */
+ export const MPV_SHADOW = 3;
+ 
+@@ -141,7 +147,6 @@ export function subtitleCss(
+   // A text shadow starts from the letters, so it clears the outline as mpv's does.
+   const offset = `calc(${px}px + 0.08em)`;
+   if (style.shadow) shadows.push(`${offset} ${offset} 0 ${c}`);
+-  const font = shownFont(style);
+   return {
+     color: rgba(style.textColor, 100, brightness),
+     backgroundColor: rgba(
+@@ -152,12 +157,7 @@ export function subtitleCss(
+     textShadow: shadows.join(', ') || 'none',
+     fontSize: `${SCALE[style.size] * 100}%`,
+     fontWeight: style.bold ? 700 : 500,
+-    fontFamily:
+-      font === 'default'
+-        ? undefined
+-        : font === 'file'
+-          ? fontFileFamily()
+-          : FONT_FAMILIES[font],
++    fontFamily: subtitleFontFamily(style),
+   };
+ }
+ /* eslint-enable lingui/no-unlocalized-strings */
