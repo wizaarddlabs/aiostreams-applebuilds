@@ -75,8 +75,10 @@ final class AetherPlayer {
     private var refusedStatus: Int?
     /// AVPlayer's own subtitle lines, read for the overlay (`attachCaptions`).
     private lazy var captions = NativeCaptions { [weak self] cues in
-        // Not over an added subtitle's, which the engine lists: AVPlayer has no lines of its own then.
-        guard let self, self.readsCaptions, self.engine.subtitleCues.isEmpty else { return }
+        // Not over an added subtitle's, which the engine lists: AVPlayer has no lines of its own then. Nor once
+        // they're off, which AVPlayer takes a moment to hear: a line lasts until the next, and there'd be none.
+        guard let self, self.readsCaptions, self.engine.activeSubtitleTrackIndex != nil,
+              self.engine.subtitleCues.isEmpty else { return }
         self.subtitles.setCues(cues)
     }
     /// The file's buffer, stalls, dropped frames and rates, for the report.
@@ -2075,7 +2077,9 @@ final class AetherPlayer {
      * default or forced track, one in a preferred language first; `always` the
      * first preferred language, or any track where the user names none; `smart`
      * only forced ones when the audio is already in a preferred language;
-     * `forced` only a forced one; `none` none.
+     * `forced` only a forced one; `none` none. Where `default` finds none on a
+     * stream AVPlayer reads itself, one it picked by the system's caption
+     * settings stays.
      *
      * "Forced" is the page's reading of a track (`subtitleType` in its
      * `lib/subtitles/tracks.ts`): the file's flag, or a title that says forced
@@ -2147,7 +2151,8 @@ final class AetherPlayer {
         }
         if let pick {
             if engine.activeSubtitleTrackIndex != pick.id { engine.selectSubtitleTrack(index: pick.id) }
-        } else if engine.activeSubtitleTrackIndex != nil {
+        } else if engine.activeSubtitleTrackIndex != nil,
+                  request.isTrailer || engine.videoRoute != .remoteBypass || request.subtitleMode != .default {
             engine.clearSubtitle()
         }
         // A trailer on AVPlayer, on the whole screen, with the mode picking nothing: AVPlayer's own pick by

@@ -140,6 +140,7 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
         pictureInPicture.changed = { [weak self] active in
             guard let self else { return }
             self.overlay.isHidden = active || !self.player.hasMedia
+            self.player.windowChanged()
             self.player.followAway()
         }
         pictureInPicture.restore = { [weak self] in self?.view.window?.makeKeyAndVisible() }

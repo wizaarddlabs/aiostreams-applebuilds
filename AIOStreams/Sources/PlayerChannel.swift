@@ -131,8 +131,10 @@ final class PlayerChannel {
     private var lastVideo: [String]?
     /// AVPlayer's own subtitle lines, read for the overlay.
     private lazy var captions = NativeCaptions { [weak self] cues in
-        // Not over an added subtitle's, which the engine lists: AVPlayer has no lines of its own then.
-        guard let self, self.engine.videoRoute == .remoteBypass, self.engine.subtitleCues.isEmpty else { return }
+        // Not over an added subtitle's, which the engine lists: AVPlayer has no lines of its own then. Nor once
+        // they're off, which AVPlayer takes a moment to hear: a line lasts until the next, and there'd be none.
+        guard let self, self.readsCaptions, self.engine.activeSubtitleTrackIndex != nil,
+              self.engine.subtitleCues.isEmpty else { return }
         self.overlay.setCues(cues)
     }
     private var thumbnailBusy = false
@@ -476,7 +478,7 @@ final class PlayerChannel {
         // Only there: elsewhere AVPlayer's rendering is what Picture in Picture shows.
         Publishers.CombineLatest(engine.$currentAVPlayerItem, engine.$videoRoute)
             .receive(on: RunLoop.main)
-            .sink { [weak self] item, route in self?.captions.attach(to: route == .remoteBypass ? item : nil) }
+            .sink { [weak self] _, _ in self?.attachCaptions() }
             .store(in: &bag)
         // A reopened load's picks reach the page once they're put back (`restorePicks`).
         engine.$activeAudioTrackIndex.removeDuplicates()
@@ -551,6 +553,22 @@ final class PlayerChannel {
         engine.sourceAuthorizationRefused
             .sink { [weak self] status in self?.lastStatus = status }
             .store(in: &bag)
+    }
+
+    /// AVPlayer's lines are the overlay's to draw: a stream it reads itself, but not in the Picture in Picture
+    /// window, where the overlay can't go and AVPlayer draws them.
+    private var readsCaptions: Bool { engine.videoRoute == .remoteBypass && !engine.pictureInPictureActive }
+
+    private func attachCaptions() {
+        captions.attach(to: readsCaptions ? engine.currentAVPlayerItem : nil)
+    }
+
+    /// The Picture in Picture window opened or closed.
+    func windowChanged() {
+        // A line read before the window took the video would still be there as it comes back; an added subtitle's
+        // stay, as the engine lists them once.
+        if engine.pictureInPictureActive, engine.videoRoute == .remoteBypass { overlay.setCues(engine.subtitleCues) }
+        attachCaptions()
     }
 
     /**
@@ -1313,9 +1331,10 @@ final class PlayerChannel {
      * The subtitle a video starts with, by the page's subtitle mode and its rules (`chooseTracks`), as tracks listed
      * after the load are the app's to pick from alone: `default` only a default or forced track, one in the user's
      * languages first; `always` the first of the user's languages, or any track where they name none; `smart` only a
-     * forced one where the audio is in one of the user's languages already; `forced` only a forced one. Forced is the page's reading of a track (`isForcedLike`), taken in the audio's language, else in one
-     * of the user's, else with no language, never in another, which would subtitle a film's foreign lines in a
-     * language not chosen. As on the Apple TV.
+     * forced one where the audio is in one of the user's languages already; `forced` only a forced one. Forced is the
+     * page's reading of a track (`isForcedLike`), taken in the audio's language, else in one of the user's, else with
+     * no language, never in another, which would subtitle a film's foreign lines in a language not chosen. Where
+     * `default` finds none, one AVPlayer picked by the system's caption settings stays. As on the Apple TV.
      */
     private func pickSubtitle() {
         guard let message = lastLoad else { return }
@@ -1343,7 +1362,8 @@ final class PlayerChannel {
             ?? wanted.lazy.compactMap { forcedOnes.first(where: speaks($0)) }.first
             ?? forcedOnes.first(where: Self.hasNoLanguage)
         let pick: TrackInfo?
-        switch message["subtitleMode"] as? String ?? "default" {
+        let mode = message["subtitleMode"] as? String ?? "default"
+        switch mode {
         case "none": pick = nil
         case "forced": pick = forced
         case "always": pick = wanted.isEmpty ? tracks.first { $0.isDefault } ?? tracks.first : inLanguages(tracks)
@@ -1357,9 +1377,12 @@ final class PlayerChannel {
             guard engine.activeSubtitleTrackIndex != pick.id else { return }
             AppLog.info("subtitles", "picked track \(pick.id) (\(pick.codec), \(pick.language ?? "no language"))")
             engine.selectSubtitleTrack(index: pick.id)
-        } else if engine.activeSubtitleTrackIndex != nil, JSON.flag(message["trailer"]) != true {
-            // A trailer's captions often name no language, which the mode goes by: AVPlayer's own pick stays there.
-            engine.clearSubtitle()
+        } else if engine.activeSubtitleTrackIndex != nil {
+            // AVPlayer's own pick, by the system's caption settings: it stays in `default`, and for a trailer, whose
+            // captions often name no language, which the mode goes by, unless subtitles are set to None.
+            let stays = engine.videoRoute == .remoteBypass
+                && (mode == "default" || mode != "none" && JSON.flag(message["trailer"]) == true)
+            if !stays { engine.clearSubtitle() }
         }
     }
 
