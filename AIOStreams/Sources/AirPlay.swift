@@ -28,13 +28,27 @@ final class AirPlay: NSObject {
     /// Off the main thread, which reading the route can block for seconds while it changes (`BinauralOutput`).
     private static let queue = DispatchQueue(label: "aiostreams.airplay-route", qos: .utility)
     private var bag = Set<AnyCancellable>()
-    /// The receiver's going, and a video's first moments on one, each waited out as a route changes hands.
+    private var external: NSKeyValueObservation?
+    /// The receiver's going, and whether the picture is on it, each waited out as a route changes hands.
     private var leaving: Task<Void, Never>?
-    private var proving: Task<Void, Never>?
-    private static let settles: Duration = .seconds(3)
+    private var confirming: Task<Void, Never>?
+    private static let leaves: Duration = .seconds(3), confirms: Duration = .seconds(5)
 
-    /// The video shows on a receiver.
-    var active: Bool { engine.airPlayActive }
+    /**
+     * The video shows on a receiver. The engine says so too (`airPlayActive`), but keeps it up once a video has
+     * stopped with a receiver still picked, for the next one: after a TV, a speaker picked meanwhile would be
+     * taken to show it. So it's looked at again as each video plays (`confirm`). Between two it stays as it was,
+     * as the next episode goes to the same receiver.
+     */
+    private(set) var active = false {
+        didSet {
+            guard active != oldValue else { return }
+            AppLog.info("airplay", active ? "the video shows on a receiver" : "the video is back on the device")
+            tellPage()
+            settle()
+            changed(active)
+        }
+    }
     /// The video went onto a receiver, or came back from one.
     var changed: (Bool) -> Void = { _ in }
     /// The screen is being mirrored or recorded. Mirrored to a receiver, it shows the picture already.
@@ -57,18 +71,23 @@ final class AirPlay: NSObject {
         picker.delegate = self
         engine.$airPlayActive.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] on in
-                AppLog.info("airplay", on ? "the video shows on a receiver" : "the video is back on the device")
                 guard let self else { return }
-                tellPage()
-                if on { prove() } else { proving?.cancel() }
-                settle()
-                changed(on)
+                active = on
+                confirm()
             }.store(in: &bag)
+        engine.$currentAVPlayer.receive(on: DispatchQueue.main).sink { [weak self] player in
+            self?.external = player?.observe(\.isExternalPlaybackActive) { [weak self] _, _ in
+                Task { @MainActor [weak self] in self?.look() }
+            }
+        }.store(in: &bag)
         engine.$airPlayPictureCanMoveToReceiver.removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.settle() }.store(in: &bag)
         // The next title, which the last one's answer may not do for.
         engine.$state.map { $0 == .playing }.removeDuplicates().filter { $0 }.receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.settle() }.store(in: &bag)
+            .sink { [weak self] _ in
+                self?.settle()
+                self?.confirm()
+            }.store(in: &bag)
         // A receiver picked in Control Center comes with the app inactive, when nothing can be asked.
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.settleSoon() }.store(in: &bag)
@@ -116,7 +135,7 @@ final class AirPlay: NSObject {
         guard let found else {
             guard receiver != nil, leaving == nil else { return }
             leaving = Task { [weak self] in
-                try? await Task.sleep(for: Self.settles)
+                try? await Task.sleep(for: Self.leaves)
                 guard let self, !Task.isCancelled else { return }
                 leaving = nil
                 receiver = nil
@@ -127,20 +146,32 @@ final class AirPlay: NSObject {
         leaving?.cancel()
         leaving = nil
         guard receiver != found else { return }
+        // With nothing playing, what was on the last one isn't on this.
+        if let receiver, receiver.id != found.id, engine.state != .playing { active = false }
         receiver = found
-        if active { prove() }
+        look()
         settle()
     }
 
-    /// Keeps the receiver as one that shows video, once a video has stayed on it: going from a TV to a speaker,
-    /// the video is still said to be on a receiver as the speaker takes the sound.
-    private func prove() {
-        proving?.cancel()
-        guard let receiver, !screens.contains(receiver.id) else { return }
-        proving = Task { [weak self] in
-            try? await Task.sleep(for: Self.settles)
-            guard let self, !Task.isCancelled, active, leaving == nil, self.receiver == receiver else { return }
-            screens.insert(receiver.id)
+    /// AVPlayer's own word for the picture being on another screen, which a cable's is too.
+    private var showsElsewhere: Bool {
+        engine.currentAVPlayer?.isExternalPlaybackActive == true && (receiver != nil || engine.airPlayActive)
+    }
+
+    private func look() {
+        if showsElsewhere { active = true }
+        confirm()
+    }
+
+    /// Looks again once a route that changed, or a video that began, has had time to settle: the picture is on
+    /// the receiver, which is kept as one that shows video, or it isn't.
+    private func confirm() {
+        confirming?.cancel()
+        confirming = Task { [weak self] in
+            try? await Task.sleep(for: Self.confirms)
+            guard let self, !Task.isCancelled, leaving == nil, engine.state == .playing else { return }
+            active = showsElsewhere
+            guard active, let receiver, screens.insert(receiver.id).inserted else { return }
             UserDefaults.standard.set(Array(screens), forKey: Self.screensKey)
         }
     }
