@@ -170,6 +170,12 @@ final class AirPlay: NSObject {
         confirming = Task { [weak self] in
             try? await Task.sleep(for: Self.confirms)
             guard let self, !Task.isCancelled, leaving == nil, engine.state == .playing else { return }
+            // Once more before it's called off while the engine still says so: a receiver can take its time with a
+            // video loaded again, and off, a locked phone pauses it.
+            if !showsElsewhere, active, engine.airPlayActive {
+                try? await Task.sleep(for: Self.confirms)
+                guard !Task.isCancelled, leaving == nil, engine.state == .playing else { return }
+            }
             active = showsElsewhere
             guard active, let receiver, screens.insert(receiver.id).inserted else { return }
             UserDefaults.standard.set(Array(screens), forKey: Self.screensKey)

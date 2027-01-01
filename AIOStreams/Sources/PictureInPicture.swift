@@ -236,7 +236,8 @@ final class PictureInPicture: NSObject {
     private func setActive(_ on: Bool) {
         engine.pictureInPictureActive = on
         if !on {
-            engine.setNativeSubtitleRendering(false)
+            // An AirPlay receiver's stay: this runs as any video is loaded again, with no window open too.
+            if !channel.onReceiver() { engine.setNativeSubtitleRendering(false) }
             engine.currentAVPlayer?.currentItem?.textStyleRules = nil
         }
         changed(on)

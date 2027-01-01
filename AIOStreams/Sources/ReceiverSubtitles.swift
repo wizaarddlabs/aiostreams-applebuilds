@@ -30,7 +30,7 @@ final class ReceiverSubtitles {
 
     /// A subtitle picked, and a receiver just picked, whose own change of address takes the engine 2 s.
     private static let afterPick: Duration = .milliseconds(300), afterReceiver: Duration = .seconds(3)
-    private static let retry: Duration = .milliseconds(500), retries = 40
+    private static let retry: Duration = .milliseconds(500)
 
     init(engine: AetherEngine, onReceiver: @escaping () -> Bool, reloads: @escaping () -> Bool,
          note: @escaping (String) -> Void) {
@@ -78,13 +78,17 @@ final class ReceiverSubtitles {
         guard onReceiver(), engine.activeSubtitleTrackIndex != nil else { return }
         looking = Task { [weak self] in
             try? await Task.sleep(for: wait)
-            for _ in 0..<Self.retries {
+            // However long it takes to play: a slow start would otherwise leave the receiver without.
+            while true {
                 guard let self, !Task.isCancelled, onReceiver() else { return }
                 if settled { return put() }
                 try? await Task.sleep(for: Self.retry)
             }
         }
     }
+
+    /// Not where the stream's own subtitles didn't go with it either: loaded again, it would go without again.
+    private var takesSome: Bool { engine.nativeSubtitleRenditionsServed || engine.nativeSubtitleTracks.isEmpty }
 
     private var settled: Bool {
         (engine.state == .playing || engine.state == .paused) && !engine.isSeeking && !engine.isBuffering
@@ -93,7 +97,8 @@ final class ReceiverSubtitles {
     private func put() {
         // AVPlayer shows the subtitles of a stream it reads itself, which asking here would take off.
         guard let id = engine.activeSubtitleTrackIndex, engine.videoRoute != .remoteBypass else { return }
-        guard id >= AetherEngine.externalSubtitleTrackIDBase, !listed.contains(id), !takesNone, !tried.contains(id), reloads() else {
+        guard id >= AetherEngine.externalSubtitleTrackIDBase, !listed.contains(id),
+              !takesNone, takesSome, !tried.contains(id), reloads() else {
             return show()
         }
         tried.insert(id)
