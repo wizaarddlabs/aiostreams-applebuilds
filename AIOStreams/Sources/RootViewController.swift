@@ -139,6 +139,11 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
                           ask: { [weak self] name, answer in self?.askAboutReceiver(name, answer: answer) ?? false })
         view.insertSubview(airPlay.picker, belowSubview: page)
         player.onReceiver = { [weak self] in self?.airPlay?.active == true }
+        airPlay.changed = { [weak self] on in self?.player.receiverChanged(on) }
+        airPlay.captured = traitCollection.sceneCaptureState == .active
+        registerForTraitChanges([UITraitSceneCaptureState.self]) { (controller: RootViewController, _: UITraitCollection) in
+            controller.airPlay.captured = controller.traitCollection.sceneCaptureState == .active
+        }
         player.mediaChanged = { [weak self] in self?.pictureInPicture?.refresh() }
         player.leavingChanged = { [weak self] on in
             guard let pip = self?.pictureInPicture, pip.automaticEnabled != on else { return }
@@ -370,7 +375,8 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
 
     /// Whether an AirPlay receiver shows the picture, for a title that would otherwise send it the sound alone.
     private func askAboutReceiver(_ name: String, answer: @escaping (Bool) -> Void) -> Bool {
-        guard presentedViewController == nil, UIApplication.shared.applicationState == .active else { return false }
+        // Not over a page's trailer, which isn't what was sent there.
+        guard presentedViewController == nil, !player.playsTrailer, UIApplication.shared.applicationState == .active else { return false }
         let alert = UIAlertController(title: String(localized: "Show the picture on “\(name)”?"), message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Sound only"), style: .cancel) { _ in answer(false) })
         alert.addAction(UIAlertAction(title: String(localized: "Show picture"), style: .default) { _ in answer(true) })

@@ -23,6 +23,8 @@ final class PlayerChannel {
 
     /// A title is loaded and hasn't ended.
     var hasMedia: Bool { loadedURL != nil && !ended }
+    /// A trailer the page plays behind itself.
+    var playsTrailer: Bool { JSON.flag(lastLoad?["trailer"]) == true }
     /// The style the page chose, which the Picture in Picture window's captions follow.
     var subtitleLook: SubtitleLook { overlay.look }
 
@@ -690,8 +692,8 @@ final class PlayerChannel {
         away = hasMedia ? (Date(), engine.currentTime) : nil
         followAway()
         // Leaving pauses, as in the Android app, unless the Picture in Picture window takes the
-        // video, Play in the background is on or an AirPlay receiver shows it. The window starts as the app leaves, so it's
-        // looked for a moment later.
+        // video, an AirPlay receiver shows it or Play in the background is on. The window starts as
+        // the app leaves, so it's looked for a moment later.
         guard hasMedia, !playsInBackground, !onReceiver() else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.hasMedia, !self.playsInBackground, !self.inPictureInPicture(), !self.onReceiver(),
@@ -699,6 +701,16 @@ final class PlayerChannel {
             AppLog.info("player", "left the app: paused, as Play in the background is off")
             self.change(["paused": true])
         }
+    }
+
+    /// The video went onto an AirPlay receiver, or came back from one, which off the screen stops what only the
+    /// receiver kept going: it would play on aloud from a locked phone.
+    func receiverChanged(_ on: Bool) {
+        followAway()
+        guard !on, hasMedia, !playsInBackground, !inPictureInPicture(),
+              UIApplication.shared.applicationState == .background, !wantsPaused else { return }
+        AppLog.info("player", "the AirPlay receiver went with the app away: paused, as Play in the background is off")
+        change(["paused": true])
     }
 
     /// Back in the app. A paused title, or a playing one the engine doesn't keep for its sound, is
@@ -801,7 +813,8 @@ final class PlayerChannel {
     /// When a stream open again was last loaded.
     private var streamLoaded: Date?
 
-    /// Playing on with the app off the screen: in the background, in the Picture in Picture window or on an AirPlay receiver.
+    /// Playing on with the app off the screen: in the background, in the Picture in Picture window or on an
+    /// AirPlay receiver.
     private var playsAway: Bool {
         guard hasMedia, playsInBackground || inPictureInPicture() || onReceiver() else { return false }
         switch engine.state {
