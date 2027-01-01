@@ -2275,6 +2275,8 @@ final class PlayerChannel {
             overlay.delay = delay / 1000
             applySubtitleReach()
             if archive == nil { engine.setSoftwareSubtitleDelay(delay / 1000) }
+            // Where AVPlayer draws them: an AirPlay receiver, and its Picture in Picture window.
+            engine.setNativeSubtitleDelay(delay / 1000)
         }
         if !echo.isEmpty { state(echo) }
     }

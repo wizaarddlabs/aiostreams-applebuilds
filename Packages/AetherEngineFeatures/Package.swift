@@ -37,7 +37,7 @@ let package = Package(
             // Mickey's fork, as AIOStreamsTVOS plays through: upstream AetherEngine's main after 8.0.0 with his streaming
             // and audio fixes (its main).
             url: "https://github.com/mickey2266/AetherEngine",
-            revision: "675d1105feebd65cdf76755420516835089d58b4",
+            revision: "08dfc10add64a7d04a735df98619bc42a2a0dd78",
             traits: ["DolbyVisionFelCurves", "DolbyVisionStillReshaping"]
         ),
         // libass, for ASS and SSA subtitles drawn as styled (MIT; libass ISC, with FreeType,
