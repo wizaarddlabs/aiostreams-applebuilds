@@ -2,6 +2,9 @@
 
 "Picture in Picture" = "Picture in Picture";
 "Picture in Picture isn't available for this video right now." = "Picture in Picture isn't available for this video right now.";
+"Show the picture on “%@”?" = "Show the picture on “%@”?";
+"Sound only" = "Sound only";
+"Show picture" = "Show picture";
 "OK" = "OK";
 "Cancel" = "Cancel";
 "Update available" = "Update available";

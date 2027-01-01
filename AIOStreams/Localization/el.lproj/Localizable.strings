@@ -2,6 +2,9 @@
 
 "Picture in Picture" = "Εικόνα σε εικόνα";
 "Picture in Picture isn't available for this video right now." = "Η λειτουργία Εικόνα σε εικόνα δεν είναι διαθέσιμη για αυτό το βίντεο αυτή τη στιγμή.";
+"Show the picture on “%@”?" = "Εμφάνιση της εικόνας στο «%@»;";
+"Sound only" = "Μόνο ήχος";
+"Show picture" = "Εμφάνιση εικόνας";
 "OK" = "Εντάξει";
 "Cancel" = "Ακύρωση";
 "Update available" = "Διαθέσιμη ενημέρωση";

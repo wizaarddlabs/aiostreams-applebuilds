@@ -2,6 +2,9 @@
 
 "Picture in Picture" = "Gambar dalam Gambar";
 "Picture in Picture isn't available for this video right now." = "Gambar dalam Gambar tidak tersedia untuk video ini saat ini.";
+"Show the picture on “%@”?" = "Tampilkan gambar di “%@”?";
+"Sound only" = "Suara saja";
+"Show picture" = "Tampilkan gambar";
 "OK" = "OK";
 "Cancel" = "Batal";
 "Update available" = "Pembaruan tersedia";

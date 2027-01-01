@@ -2,6 +2,9 @@
 
 "Picture in Picture" = "صورة داخل صورة";
 "Picture in Picture isn't available for this video right now." = "ميزة صورة داخل صورة غير متاحة لهذا الفيديو حاليًا.";
+"Show the picture on “%@”?" = "هل تريد عرض الصورة على ”%@“؟";
+"Sound only" = "الصوت فقط";
+"Show picture" = "عرض الصورة";
 "OK" = "حسنًا";
 "Cancel" = "إلغاء";
 "Update available" = "يتوفر تحديث";

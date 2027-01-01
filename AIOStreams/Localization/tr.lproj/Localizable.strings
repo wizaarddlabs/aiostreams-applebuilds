@@ -2,6 +2,9 @@
 
 "Picture in Picture" = "Resim İçinde Resim";
 "Picture in Picture isn't available for this video right now." = "Resim İçinde Resim şu anda bu video için kullanılamıyor.";
+"Show the picture on “%@”?" = "Görüntü “%@” üzerinde gösterilsin mi?";
+"Sound only" = "Yalnızca ses";
+"Show picture" = "Görüntüyü göster";
 "OK" = "Tamam";
 "Cancel" = "İptal et";
 "Update available" = "Güncelleme var";

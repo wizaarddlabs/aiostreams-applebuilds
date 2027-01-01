@@ -29,6 +29,7 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
     private var heldPresses: Set<UIPress> = []
     private var player: PlayerChannel!
     private var pictureInPicture: PictureInPicture!
+    private var airPlay: AirPlay!
     /// The web app's logo, covering the page until its own splash has drawn.
     private var launchLogo: LaunchLogo?
 
@@ -134,6 +135,10 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
         pictureInPicture = PictureInPicture(engine: engine, channel: player) { [weak self] message in
             self?.bridge.send(message)
         }
+        airPlay = AirPlay(engine: engine, send: { [weak self] message in self?.bridge.send(message) },
+                          ask: { [weak self] name, answer in self?.askAboutReceiver(name, answer: answer) ?? false })
+        view.insertSubview(airPlay.picker, belowSubview: page)
+        player.onReceiver = { [weak self] in self?.airPlay?.active == true }
         player.mediaChanged = { [weak self] in self?.pictureInPicture?.refresh() }
         player.leavingChanged = { [weak self] on in
             guard let pip = self?.pictureInPicture, pip.automaticEnabled != on else { return }
@@ -167,6 +172,7 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
         bridge.onConnect = { [weak self] in
             guard let self else { return }
             pageFailures = 0
+            airPlay.tellPage()
             // A started page learns where the status column is again.
             page.applyColumn()
             WebKitStorage.moved()
@@ -360,6 +366,18 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { fullscreen ? .all : [] }
 
+    // MARK: - AirPlay
+
+    /// Whether an AirPlay receiver shows the picture, for a title that would otherwise send it the sound alone.
+    private func askAboutReceiver(_ name: String, answer: @escaping (Bool) -> Void) -> Bool {
+        guard presentedViewController == nil, UIApplication.shared.applicationState == .active else { return false }
+        let alert = UIAlertController(title: String(localized: "Show the picture on “\(name)”?"), message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Sound only"), style: .cancel) { _ in answer(false) })
+        alert.addAction(UIAlertAction(title: String(localized: "Show picture"), style: .default) { _ in answer(true) })
+        present(alert, animated: true)
+        return true
+    }
+
     // MARK: - Messages
 
     private func handle(_ type: String, _ message: [String: Any]) {
@@ -398,6 +416,10 @@ final class RootViewController: UIViewController, @preconcurrency RendererViewLi
             // The page's Picture in Picture button; `value: false` asks to leave it.
             if JSON.flag(message["value"]) == false { pictureInPicture.stopForRestore() }
             else { pictureInPicture.toggle() }
+        case "airplay":
+            // The player's AirPlay button, with its place on the page.
+            let place = ["x", "y", "width", "height"].compactMap { JSON.number(message[$0]) }
+            airPlay.pick(from: place.count == 4 ? page.convert(CGRect(x: place[0], y: place[1], width: place[2], height: place[3]), to: view) : nil)
         case "fullscreen":
             setFullscreen(JSON.flag(message["value"]) ?? !fullscreen)
         case "rotation":

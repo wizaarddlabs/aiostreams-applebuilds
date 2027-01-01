@@ -143,7 +143,7 @@ final class Bridge: NSObject {
               // anyFormat: AetherEngine opens any container and codec, so a server sends the file itself
               // (device-profile.ts) rather than converting what a browser's video couldn't play, as upstream's
               // Apple app and the Apple TV app say.
-              features: ['audio', 'chapters', 'headers', 'upscaling', 'stats', 'sendsStats', 'pictureInPicture', 'miniPlayer', 'anyFormat', 'skips'],
+              features: ['audio', 'chapters', 'headers', 'upscaling', 'stats', 'sendsStats', 'pictureInPicture', 'miniPlayer', 'anyFormat', 'skips', 'airPlay'],
               options: [
                 'hardware-decoding',
                 'dolby-vision',

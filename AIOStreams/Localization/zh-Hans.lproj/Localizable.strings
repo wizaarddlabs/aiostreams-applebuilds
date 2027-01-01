@@ -2,6 +2,9 @@
 
 "Picture in Picture" = "画中画";
 "Picture in Picture isn't available for this video right now." = "此视频目前无法使用画中画。";
+"Show the picture on “%@”?" = "在“%@”上显示画面？";
+"Sound only" = "仅声音";
+"Show picture" = "显示画面";
 "OK" = "好";
 "Cancel" = "取消";
 "Update available" = "有可用更新";

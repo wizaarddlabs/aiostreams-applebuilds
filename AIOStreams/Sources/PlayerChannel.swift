@@ -30,6 +30,8 @@ final class PlayerChannel {
     var leavingChanged: (_ pictureInPicture: Bool) -> Void = { _ in }
     /// Whether the Picture in Picture window has the video, or is taking it.
     var inPictureInPicture: () -> Bool = { false }
+    /// An AirPlay receiver shows the video, which goes on as the phone locks or the app leaves.
+    var onReceiver: () -> Bool = { false }
     /// The page's Play in the background: the sound goes on with the app away or the screen off.
     private var playsInBackground = false
 
@@ -688,11 +690,11 @@ final class PlayerChannel {
         away = hasMedia ? (Date(), engine.currentTime) : nil
         followAway()
         // Leaving pauses, as in the Android app, unless the Picture in Picture window takes the
-        // video or Play in the background is on. The window starts as the app leaves, so it's
+        // video, Play in the background is on or an AirPlay receiver shows it. The window starts as the app leaves, so it's
         // looked for a moment later.
-        guard hasMedia, !playsInBackground else { return }
+        guard hasMedia, !playsInBackground, !onReceiver() else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, self.hasMedia, !self.playsInBackground, !self.inPictureInPicture(),
+            guard let self, self.hasMedia, !self.playsInBackground, !self.inPictureInPicture(), !self.onReceiver(),
                   UIApplication.shared.applicationState != .active, self.engine.state == .playing else { return }
             AppLog.info("player", "left the app: paused, as Play in the background is off")
             self.change(["paused": true])
@@ -799,9 +801,9 @@ final class PlayerChannel {
     /// When a stream open again was last loaded.
     private var streamLoaded: Date?
 
-    /// Playing on with the app off the screen: in the background, or in the Picture in Picture window.
+    /// Playing on with the app off the screen: in the background, in the Picture in Picture window or on an AirPlay receiver.
     private var playsAway: Bool {
-        guard hasMedia, playsInBackground || inPictureInPicture() else { return false }
+        guard hasMedia, playsInBackground || inPictureInPicture() || onReceiver() else { return false }
         switch engine.state {
         case .playing: return true
         case .loading, .seeking: return !wantsPaused
