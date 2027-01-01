@@ -9,7 +9,11 @@ import PackageDescription
  * The commit is pins.env's, in the repository's root, which both apps share: change it there and run
  * scripts/pins.py, which writes it here, in the iOS packages and in both apps' licence links.
  *
- * The commit is the app's fork's `main` (mickey2266/AetherEngine, 675d1105): the fork's seven commits on top of
+ * The commit is on the app's fork's `native-subtitle-delay` (mickey2266/AetherEngine): upstream's release 8.1.0 merged
+ * into the fork's commits. 8.1.0 fixes AirPlay to an Apple TV in SDR, of AV1, picked during a seek and where iOS doesn't
+ * report the receiver (#1541 to #1547), replaces a connection too slow for the video (AE#1504, in place of the fork's own
+ * check), plays 8K HEVC on the software player instead of the app being ended, and plays the base layer of Dolby
+ * Vision profiles with no route. The fork adds `setNativeSubtitleDelay(_:)`. Before it, the fork's `main` (675d1105): the fork's seven commits on top of
  * upstream's main after 8.0.0 (af4b610b, unreleased). The history before that, which the hashes below are from, is the
  * fork's `archive/main-before-cleanup`. After 8.0.0, passthrough goes silent rather than noisy when the output is on
  * the wrong clock, a title after decoded Atmos waits up to 3.5 s for tvOS to let go of Dolby MAT (AE#1302), HDR10+ is
@@ -84,10 +88,9 @@ import PackageDescription
  *   check on a Samsung HW-Q990F). The AVPlayer route's FLAC bridge was right
  *   as upstream has it.
  * - d68844d9 (c219a4b8): for remuxes, a 64 MB read-ahead window and 128 MB ranges (were
- *   16 MB and 32 MB); a connection the reader waits on for 8 s below the
- *   video's mean rate is replaced (3 in a row, then the check rests 2
- *   minutes); `confirmsAtmosOnHeldSourceConnection`, so the Atmos
- *   confirmation runs on the held connection the app uses by default.
+ *   16 MB and 32 MB); `confirmsAtmosOnHeldSourceConnection`, so the Atmos
+ *   confirmation runs on a held connection too, which the app menu sets.
+ *   Its replacement of slow connections is upstream's since 8.1.0.
  * - 75a4d668 (7fd1e222): the silent Atmos stream the engine plays beside a rendered
  *   TrueHD Atmos or DTS:X bed stops while the picture-in-picture window
  *   shows, as the bed played nothing in the window beside it.
@@ -125,7 +128,7 @@ let package = Package(
         .library(name: "AetherHost", targets: ["AetherHost"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "4b36f6d247d373712faac81f29dbd99835df156f",
+        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "db62679baf6466a147b574cc747f5cdb57da1074",
                  traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionFelCurves", "BitstreamMediaClock",
                           "DolbyVisionStillReshaping"]),
     ],

@@ -153,9 +153,17 @@ final class AirPlay: NSObject {
         settle()
     }
 
-    /// AVPlayer's own word for the picture being on another screen, which a cable's is too.
+    /// A TV, as a video has shown on it before or it was said to show one.
+    private func isScreen(_ receiver: Receiver) -> Bool { screens.contains(receiver.id) || answers[receiver.id] == true }
+
+    /// AVPlayer's own word for the picture being on another screen, which a cable's is too. iOS can leave that out
+    /// as a receiver takes the video, mostly after the app was opened again; the engine tells by AVPlayer waiting
+    /// (AE#1547), and its word does where the receiver is a TV.
     private var showsElsewhere: Bool {
-        engine.currentAVPlayer?.isExternalPlaybackActive == true && (receiver != nil || engine.airPlayActive)
+        guard let player = engine.currentAVPlayer else { return false }
+        if player.isExternalPlaybackActive { return receiver != nil || engine.airPlayActive }
+        guard let receiver, isScreen(receiver) else { return false }
+        return engine.airPlayActive && !captured && !engine.airPlayPictureStaysLocal
     }
 
     private func look() {
@@ -197,7 +205,7 @@ final class AirPlay: NSObject {
         let mirrored = captured && receiver != nil && !active
         engine.setScreenMirrored(mirrored)
         guard let receiver, !mirrored else { return engine.setAirPlayReceiverShowsVideo(active) }
-        let shows = active || screens.contains(receiver.id) || answers[receiver.id] == true
+        let shows = active || isScreen(receiver)
         engine.setAirPlayReceiverShowsVideo(shows)
         guard !shows, answers[receiver.id] == nil, engine.airPlayPictureCanMoveToReceiver else { return }
         let asked = ask(receiver.name) { [weak self] yes in

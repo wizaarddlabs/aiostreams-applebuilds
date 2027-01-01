@@ -272,13 +272,13 @@ log, with the time and the video, so its audio and loading lines can't push them
 stops, ends or fails, the report keeps it as **Last video**: its name, how it ended and where, its
 tracks, route, playback health and stalls as they stood then. It shows while nothing plays, and stays
 until another video stops or the app quits. The engine's log itself keeps only its last 20 audio and loading lines. Which of its lines are
-kept is in `Shared/EngineLines.swift`, for the iPhone and iPad app's problem report too. The source is read over one held connection by default (AetherEngine's
-`heldSourceConnection`, HTTP/1.1 only), rather than ranged requests that start again at least
-every 128 MB, every dozen seconds of a remux. Either way, a connection that runs below the video's
-average rate for 8 seconds while the player waits on it is replaced by a new one (three in a row,
-then it rests two minutes), as debrid CDNs often slow one connection and serve a new one at full
-speed. The menu's **Use ranged source requests** switches back,
-from the next video, and **Hold one source connection** returns to the default.
+kept is in `Shared/EngineLines.swift`, for the iPhone and iPad app's problem report too. The source is read in
+ranged requests of 128 MB, the next one sent with 32 MB still read ahead. A connection that runs below the
+video's average rate while the player waits on it is replaced by a new one, once per stall (again only for one
+far slower still), as debrid CDNs often slow one connection and serve a new one at full speed. The menu's **Hold one source
+connection** reads the whole video over one connection instead (AetherEngine's `heldSourceConnection`, HTTP/1.1
+only), from the next video, for a source that refuses repeated requests; a slow one isn't replaced there. **Use
+ranged source requests** returns to the default.
 
 The menu's **Open the log on a phone…** puts the same report on the local network as a text file,
 as tvOS has no AirDrop or share sheet for an app. It shows a QR code and an address such as
@@ -1126,7 +1126,7 @@ xcodegen generate               # writes AIOStreamsTV.xcodeproj from project.yml
 open AIOStreamsTV.xcodeproj     # Xcode fetches AetherEngine and its FFmpeg build through SwiftPM
 ```
 
-The engine is pinned to one commit in `Packages/AetherHost/Package.swift`: upstream AetherEngine 7.84.0
+The engine is pinned to one commit in `Packages/AetherHost/Package.swift`: upstream AetherEngine 8.1.0
 plus the app's fork's own commits ([mickey2266/AetherEngine](https://github.com/mickey2266/AetherEngine),
 its `main`, each described there):
 - the engine's software player, which plays interlaced H.264 among others, labels its 7.1 as

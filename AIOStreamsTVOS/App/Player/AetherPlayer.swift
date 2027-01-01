@@ -306,15 +306,16 @@ final class AetherPlayer {
     /**
      * One connection to the source, read as playback needs it, instead of
      * ranged requests that end when the read-ahead fills and open again as it
-     * drains (`LoadOptions.heldSourceConnection`). HTTP/1.1 only. On by
-     * default: ranged requests start again at least every 128 MB, every
-     * dozen seconds of a remux, each waiting for the source's first byte, and
-     * more often once the buffer is full and the read-ahead drains. Set from
-     * the app menu, where a choice made before stays; a file opens with the
-     * setting it finds, so it applies from the next video.
+     * drains (`LoadOptions.heldSourceConnection`). HTTP/1.1 only. Off by
+     * default, as on iPhone and iPad: it's for a source that refuses repeated
+     * requests. Ranged requests ask for 128 MB at a time, the next one with
+     * 32 MB still read ahead, and only on them does the engine replace a
+     * connection too slow for the video and read an MKV's fonts after the
+     * first frame. Set from the app menu, where a choice made before stays; a
+     * file opens with the setting it finds, so it applies from the next video.
      */
     static var heldSourceConnection: Bool {
-        get { UserDefaults.standard.object(forKey: "player.heldSourceConnection") as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: "player.heldSourceConnection") as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: "player.heldSourceConnection") }
     }
 
@@ -690,9 +691,9 @@ final class AetherPlayer {
         // Matching tracks are normally confirmed as Atmos in the background, for the track names and the
         // statistics. A catch-up doesn't: the pass opens another handle, which a one-connection panel may
         // refuse or use to break playback.
-        // The engine would skip the pass on a held source connection (the default here), which it reads
-        // as an origin that refuses a second request. This app holds it for throughput, and debrid and
-        // Jellyfin sources take a second request, so the pass runs on its own handle either way.
+        // The engine would skip the pass on a held source connection (the app menu's), which it reads
+        // as an origin that refuses a second request. Debrid and Jellyfin sources take one beside it, so the
+        // pass runs on its own handle either way.
         options.confirmAtmos = request.archive == nil
         options.confirmsAtmosOnHeldSourceConnection = request.archive == nil
         if let manager = view.window?.avDisplayManager {
