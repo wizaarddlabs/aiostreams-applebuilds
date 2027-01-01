@@ -180,6 +180,13 @@ final class PlayerChannel {
         let url: String?
     }
     private var addedSubtitles: [AddedSubtitle] = []
+    /// Puts the subtitle picked on an AirPlay receiver.
+    private var receiverSubtitles: ReceiverSubtitles!
+    /// A video the engine can load again where it is, whose added subtitles run on its own time: not a channel,
+    /// nor a catch-up, whose archive can start later than the programme.
+    private var reloadsInPlace: Bool {
+        hasMedia && loadedThisLoad && !holding && !engine.isLive && archive == nil && !readsStraight
+    }
     /// The id the next added subtitle is known to the page by: the engine's own, until a reopened load.
     private var nextAddedPageID = AetherEngine.externalSubtitleTrackIDBase
     /// The page's own audio pick, by the engine's id for it (its stream's index), put back after a reopened load,
@@ -342,6 +349,12 @@ final class PlayerChannel {
             offset: { [weak self] in self?.archiveOffset ?? 0 },
             changed: { [weak self] in self?.applySubtitleReach() },
             note: { AppLog.info("subtitles", "sync: \($0)") }
+        )
+        receiverSubtitles = ReceiverSubtitles(
+            engine: engine,
+            onReceiver: { [weak self] in self?.onReceiver() == true },
+            reloads: { [weak self] in self?.reloadsInPlace == true },
+            note: { AppLog.info("airplay", $0) }
         )
         observe()
         overlay.page.send = send
@@ -707,6 +720,11 @@ final class PlayerChannel {
     /// receiver kept going: it would play on aloud from a locked phone.
     func receiverChanged(_ on: Bool) {
         followAway()
+        if on {
+            receiverSubtitles.receiverPicked()
+        } else if !inPictureInPicture() {
+            engine.setNativeSubtitleRendering(false)
+        }
         guard !on, hasMedia, !playsInBackground, !inPictureInPicture(),
               UIApplication.shared.applicationState == .background, !wantsPaused else { return }
         AppLog.info("player", "the AirPlay receiver went with the app away: paused, as Play in the background is off")
@@ -1728,6 +1746,7 @@ final class PlayerChannel {
             health = PlaybackHealth()
             pageURL = message["url"] as? String
             addedSubtitles = []
+            receiverSubtitles.reset()
             nextAddedPageID = AetherEngine.externalSubtitleTrackIDBase
             pageAudio = nil
             pageAudioLanguage = nil
@@ -2147,6 +2166,7 @@ final class PlayerChannel {
         flushPosition()
         askingLive = false
         picker.cancel()
+        receiverSubtitles.reset()
         lines.stop()
         ownSubtitle = nil
         skipEnds = []
@@ -2263,6 +2283,12 @@ final class PlayerChannel {
         guard let text = message["url"] as? String, let url = Self.playable(text)
         else { return reject("only http(s) and downloaded subtitles load") }
         if let replace = JSON.number(message["replace"]).map({ Int($0) }) {
+            // On an AirPlay receiver already, it's picked as it is: added afresh, the video would load again for it.
+            if receiverSubtitles.shows(engineSubtitleID(replace)) {
+                pageSubtitle = .track(replace)
+                picker.cancel()
+                return engine.selectSubtitleTrack(index: engineSubtitleID(replace))
+            }
             engine.removeExternalSubtitleTrack(id: engineSubtitleID(replace))
             addedSubtitles.removeAll { $0.pageID == replace }
         }
