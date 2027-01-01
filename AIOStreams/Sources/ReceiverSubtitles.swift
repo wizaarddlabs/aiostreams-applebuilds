@@ -47,7 +47,7 @@ final class ReceiverSubtitles {
             .sink { [weak self] _ in self?.look(after: Self.afterPick) }.store(in: &bag)
     }
 
-    /// Another video, or none.
+    /// Another video, the same one opened again, or none.
     func reset() {
         looking?.cancel()
         looking = nil

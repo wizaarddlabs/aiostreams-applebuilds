@@ -1738,6 +1738,8 @@ final class PlayerChannel {
         }
         let trailer = JSON.flag(message["trailer"]) == true
         let fromEngine = EngineHost.shared.serves(page)
+        // Reopened too: the engine numbers the added subtitles afresh.
+        receiverSubtitles.reset()
         if !reopen {
             // A video the page loads: what the last one kept goes.
             keepLastVideo("another video took its place")
@@ -1746,7 +1748,6 @@ final class PlayerChannel {
             health = PlaybackHealth()
             pageURL = message["url"] as? String
             addedSubtitles = []
-            receiverSubtitles.reset()
             nextAddedPageID = AetherEngine.externalSubtitleTrackIDBase
             pageAudio = nil
             pageAudioLanguage = nil
