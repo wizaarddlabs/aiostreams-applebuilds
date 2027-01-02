@@ -1,0 +1,79 @@
+diff --git a/packages/web/src/features/player/pause-screen.tsx b/packages/web/src/features/player/pause-screen.tsx
+index 65b972e..c699dcc 100644
+--- a/packages/web/src/features/player/pause-screen.tsx
++++ b/packages/web/src/features/player/pause-screen.tsx
+@@ -40,6 +40,58 @@ const NO_THEME_WORDS = `${[PLAYING, `${PLAYING}>div:last-child`]
+   .flatMap((of) => [`${of}::before`, `${of}::after`])
+   .join()}{display:none!important}`;
+ 
++/** The sizes a long overview tries, of the one it has. */
++const SIZES = [1, 0.9, 0.8, 0.7];
++
++/**
++ * The whole overview, rather than its first lines (AIOStreamsTVOS). Nothing scrolls here, so one too long for the
++ * screen is set smaller until it fits, and only one that doesn't at the smallest is cut, at the last line with room.
++ */
++function WholeOverview({ text }: { text: string }) {
++  const ref = React.useRef<HTMLParagraphElement>(null);
++  React.useLayoutEffect(() => {
++    const el = ref.current;
++    const column = el?.parentElement;
++    const screen = column?.parentElement;
++    if (!el || !column || !screen) return;
++    const fit = () => {
++      el.removeAttribute('style');
++      const room = screen.clientHeight * 0.9;
++      if (!room || column.offsetHeight <= room) return;
++      const size = parseFloat(getComputedStyle(el).fontSize);
++      el.style.lineHeight = '1.4';
++      for (const of of SIZES) {
++        el.style.fontSize = `${size * of}px`;
++        if (column.offsetHeight <= room) return;
++      }
++      const line = size * SIZES[SIZES.length - 1] * 1.4;
++      const left = room - (column.offsetHeight - el.offsetHeight);
++      const lines = Math.max(1, Math.floor(left / line));
++      el.style.display = '-webkit-box';
++      el.style.overflow = 'hidden';
++      el.style.setProperty('-webkit-box-orient', 'vertical');
++      el.style.setProperty('-webkit-line-clamp', String(lines));
++      // The renderer takes no line clamp from here.
++      el.style.maxHeight = `${lines * line}px`;
++    };
++    fit();
++    // The logo above it loads later, and the screen turns.
++    const observer = new ResizeObserver(fit);
++    observer.observe(screen);
++    observer.observe(column);
++    return () => observer.disconnect();
++  }, [text]);
++  return (
++    <p
++      ref={ref}
++      data-ui="pause-overview"
++      className="text-sm text-gray-200 sm:text-base"
++    >
++      {text}
++    </p>
++  );
++}
++
+ /** What's playing, over the dimmed picture while it stays paused, or as it plays from the info button (AIOStreamsTVOS). */
+ export function PauseScreen({
+   item: playing,
+@@ -131,14 +183,7 @@ export function PauseScreen({
+               )}
+             </div>
+           )}
+-          {item.Overview && (
+-            <p
+-              data-ui="pause-overview"
+-              className="line-clamp-4 text-sm text-gray-200 sm:text-base"
+-            >
+-              {item.Overview}
+-            </p>
+-          )}
++          {item.Overview && <WholeOverview text={item.Overview} />}
+         </div>
+       </div>
+     </>

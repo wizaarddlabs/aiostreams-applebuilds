@@ -373,6 +373,9 @@ What changed from the WebKit builds, on this branch:
   pause screen does as the video plays on, for a channel the programme on screen, behind live too. It stays until Back,
   or until a key brings the controls up. Words a theme adds to the pause screen, as "Paused", are left out meanwhile
   (`patches/web/0206-tvos-the-info-says-nothing-of-a-pause.patch`); `pause-screen` has `data-playing` then.
+- **The pause screen and the info show the whole overview**
+  (`patches/web/0215-tvos-the-pause-screen-shows-the-whole-overview.patch`), where upstream's stop after four lines. One
+  too long for the screen is set smaller, down to 70%, and cut only if it doesn't fit then.
 - **Behind live, the player names what's on screen**
   (`patches/web/0205-tvos-behind-live-the-player-names-what-is-on-screen.patch`): the top bar, the live bar's programme and
   times, and its From the start. Upstream's name the programme on now.
