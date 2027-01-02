@@ -1491,7 +1491,11 @@ final class AetherPlayer {
         lines.stop()
         current = nil
         ended = true
+        pictureClock.letGo()
         engine.stop()
+        // The next video's subtitles start at its own time, with nothing of this one's.
+        engineLead = PictureLead()
+        exactLead = PictureLead()
         AudioOutput.stopPrimer(after: 0)
         loadedPassthrough = false
         AudioOutput.leavesChannelsToEngine = false

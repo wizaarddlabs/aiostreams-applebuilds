@@ -2216,6 +2216,7 @@ final class PlayerChannel {
         // with the app away: the page stops an episode before it loads the next, and iOS may refuse an app
         // in the background the sound it let go of.
         engine.deactivatesAudioSessionOnStop = UIApplication.shared.applicationState != .background
+        pictureClock.letGo()
         engine.stop()
         overlay.clear()
         thumbnails.clear()

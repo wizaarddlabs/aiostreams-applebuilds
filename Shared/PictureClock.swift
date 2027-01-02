@@ -58,16 +58,30 @@ final class PictureClock {
         return Reading(seconds: seconds, rate: rate)
     }
 
+    /// The video is being closed: nothing of it is kept or listened to.
+    func letGo() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        timebase = nil
+    }
+
     private func follow(_ next: CMTimebase) {
         guard next !== timebase else { return }
+        letGo()
         timebase = next
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        // Handed on, not taken on the main queue: the player's own thread posts it and would wait for the main thread
-        // to have taken it, which waits for that thread as it closes the video. The app froze for good there.
-        observer = NotificationCenter.default.addObserver(
-            forName: Notification.Name(kCMTimebaseNotification_EffectiveRateChanged as String), object: next, queue: nil
-        ) { [weak self] _ in
-            DispatchQueue.main.async { [weak self] in self?.changed() }
+        observer = Self.listen(to: next) { [weak self] in
+            MainActor.assumeIsolated { self?.changed() }
+        }
+    }
+
+    /// Tells of a change of speed on the main thread. Handed on, not taken on the main queue: the player's own thread
+    /// posts it and would wait for the main thread to have taken it, which waits for that thread as it closes the video.
+    /// The app froze for good there. Outside the main actor, as it's called on the player's thread.
+    private nonisolated static func listen(to timebase: CMTimebase, _ tell: @escaping @Sendable () -> Void) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name(kCMTimebaseNotification_EffectiveRateChanged as String), object: timebase, queue: nil
+        ) { _ in
+            DispatchQueue.main.async { tell() }
         }
     }
 }
