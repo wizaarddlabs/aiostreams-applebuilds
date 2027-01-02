@@ -165,6 +165,22 @@ final class PageASS {
     private var lag: (least: Double, since: CFTimeInterval)?
     private static let settling = 1.0
 
+    /// A reading of AVPlayer's own clock (`PictureClock`) this far from where the page has run to is told. It's right, so
+    /// there's nothing to wait for.
+    private static let exact = 0.004
+    /// The sound's clock can run a hair off the device's.
+    private static let sameRate = 0.005
+
+    /// As `setClock`, for a time that is right as it's told.
+    func setExactClock(_ seconds: Double, rate: Double) {
+        guard isOpen, seconds.isFinite, rate.isFinite else { return }
+        if let clock, abs(clock.rate - rate) < Self.sameRate {
+            let page = clock.seconds + (CACurrentMediaTime() - clock.at) * clock.rate
+            if abs(seconds - page) < Self.exact { return }
+        }
+        tell(seconds, rate: rate)
+    }
+
     /// The subtitles' own time, their delay taken off, and the video's rate: 0 while it doesn't play. `exactly` for a
     /// change of the user's, however small.
     func setClock(_ seconds: Double, rate: Double, exactly: Bool = false) {
@@ -184,8 +200,12 @@ final class PageASS {
                 seconds = page - least
             }
         }
+        tell(seconds, rate: rate)
+    }
+
+    private func tell(_ seconds: Double, rate: Double) {
         lag = nil
-        clock = (seconds, rate, now)
+        clock = (seconds, rate, CACurrentMediaTime())
         send?([
             "type": "player-ass-clock", "positionMs": seconds * 1000, "rate": rate,
             "atMs": Date().timeIntervalSince1970 * 1000,

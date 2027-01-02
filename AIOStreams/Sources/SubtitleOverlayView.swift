@@ -184,8 +184,22 @@ final class SubtitleOverlayView: UIView {
 
     /// The page runs on from it by itself.
     private func tellClock(exactly: Bool = false) {
+        if page.isOpen, let now = exactTime(runRate > 0) {
+            // As the video itself moves, which it can do a moment after the engine says it plays, or before: the page is
+            // told again as it begins and stops (`clockMoved`).
+            return page.setExactClock(now.seconds - delay, rate: now.rate)
+        }
         catchUp()
         page.setClock(time - delay, rate: runRate, exactly: exactly)
+    }
+
+    /// Where the video is this moment, on the track's own time, and how fast it moves; nil where only the engine's
+    /// clock tells. Given whether it's to play.
+    var exactTime: (Bool) -> PictureClock.Reading? = { _ in nil }
+
+    /// The video began to move, stopped or changed speed.
+    func clockMoved() {
+        tellClock()
     }
 
     private func timeMoved() {

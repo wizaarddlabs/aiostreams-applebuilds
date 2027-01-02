@@ -87,6 +87,8 @@ final class AetherPlayer {
     private var health = PlaybackHealth()
     /// The source connection the file opened with, which a change in the menu leaves as it is.
     private var openedHeld = false
+    /// The video's time from AVPlayer itself, for the subtitles the page draws.
+    private let pictureClock: PictureClock
     /// Whether the software player keeps the file's packets in memory, as the engine's own pick does on tvOS.
     private var openedInMemory = true
     /// Whether the address about to load is a live playlist is being asked (`LiveHLS`).
@@ -329,6 +331,7 @@ final class AetherPlayer {
         engine = try AetherEngine()
         self.view = view
         self.subtitles = subtitles
+        pictureClock = PictureClock(engine: engine)
         // The page's controls are the transport, so the app owns Now Playing (`NowPlaying`).
         engine.ownsVideoNowPlayingSession = true
         engine.ownsSoftwareNowPlaying = true
@@ -347,6 +350,8 @@ final class AetherPlayer {
         engine.bind(view: view)
         subtitles.videoRect = { [weak self] in self?.videoRect() ?? .zero }
         subtitles.videoFrameRate = { [weak self] in self?.engine.sourceVideoFrameRate }
+        pictureClock.changed = { [weak self] in self?.subtitles.clockMoved() }
+        subtitles.exactTime = { [weak self] playing in self?.overlayReading(playing: playing) }
         subtitles.videoSize = { [weak self] in
             guard let engine = self?.engine else { return .zero }
             return CGSize(width: Double(engine.sourceVideoWidth), height: Double(engine.sourceVideoHeight))
@@ -1161,7 +1166,16 @@ final class AetherPlayer {
     private func setOverlayTime(_ seconds: Double, active: Int?? = nil) {
         let index = active ?? engine.activeSubtitleTrackIndex
         let external = index.map { $0 >= AetherEngine.externalSubtitleTrackIDBase } ?? false
-        subtitles.setTime(seconds + (external ? timeshiftOffset : 0))
+        overlayOffset = external ? timeshiftOffset : 0
+        subtitles.setTime(seconds + overlayOffset)
+    }
+
+    /// What the overlay's time is ahead of the engine's clock.
+    private var overlayOffset = 0.0
+
+    /// The overlay's time as AVPlayer has it this moment.
+    private func overlayReading(playing: Bool) -> PictureClock.Reading? {
+        pictureClock.now(playing: playing).map { .init(seconds: $0.seconds + overlayOffset, rate: $0.rate) }
     }
 
     /// A reopened load has landed, or given up on it: on to the link's hold, which plays it.

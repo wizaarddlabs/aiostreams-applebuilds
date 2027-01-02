@@ -85,6 +85,8 @@ final class PlayerChannel {
     private var softwarePacketCache: SoftwarePacketCacheStorage = .automatic
     /// Whether the software player keeps the file's packets in memory, for the report.
     private var openedInMemory = false
+    /// The video's time from AVPlayer itself, for the subtitles the page draws.
+    private let pictureClock: PictureClock
     /// The live channel playing was loaded with a rewind window (`liveRewindMinutes` wasn't 0).
     private var rewindsLive = false
     /// A live channel's rewind window, in whole seconds, as the page was last told (`liveRangeChanged`).
@@ -331,6 +333,7 @@ final class PlayerChannel {
         self.overlay = overlay
         self.thumbnails = thumbnails
         self.send = send
+        pictureClock = PictureClock(engine: engine)
         // The video is in a bare AVPlayerLayer, with no AVKit view to turn the sound on: the engine does, just before it
         // plays and as an interruption ends, in order with what it let go of as the last video stopped (AE#1110).
         engine.nativeAudioSessionActivationEnabled = true
@@ -358,6 +361,8 @@ final class PlayerChannel {
             reloads: { [weak self] in self?.reloadsInPlace == true },
             note: { AppLog.info("airplay", $0) }
         )
+        pictureClock.changed = { [weak self] in self?.overlay.clockMoved() }
+        overlay.exactTime = { [weak self] playing in self?.overlayReading(playing: playing) }
         observe()
         overlay.page.send = send
         engine.$activeSubtitleTrackIndex.map { _ in () }.merge(with: engine.$subtitleTracks.map { _ in () })
@@ -2041,7 +2046,16 @@ final class PlayerChannel {
     private func setOverlayTime(_ seconds: Double, active: Int?? = nil) {
         let index = active ?? engine.activeSubtitleTrackIndex
         let external = index.map { $0 >= AetherEngine.externalSubtitleTrackIDBase } ?? false
-        overlay.setTime(seconds + (external ? archiveOffset : 0))
+        overlayOffset = external ? archiveOffset : 0
+        overlay.setTime(seconds + overlayOffset)
+    }
+
+    /// What the overlay's time is ahead of the engine's clock.
+    private var overlayOffset = 0.0
+
+    /// The overlay's time as AVPlayer has it this moment.
+    private func overlayReading(playing: Bool) -> PictureClock.Reading? {
+        pictureClock.now(playing: playing).map { .init(seconds: $0.seconds + overlayOffset, rate: $0.rate) }
     }
 
     /// Whether a video is upscaled, as the page's player settings last said (Anime upscaling for anime,
