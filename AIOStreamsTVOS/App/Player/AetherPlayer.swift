@@ -1185,10 +1185,8 @@ final class AetherPlayer {
     /// One for the engine's clock and one for the player's own, as the two start and stop at other moments.
     private var engineLead = PictureLead(), exactLead = PictureLead()
 
-    /// How early the picture is sent out (`PictureLead`). Only AVPlayer's has been seen to be, not the software player's.
-    private var pictureEarly: Double {
-        engine.softwarePresentationTimebase == nil ? AudioOutput.hdmiLatency : 0
-    }
+    /// How early the picture is sent out (`PictureLead`), AVPlayer's and the software player's alike.
+    private var pictureEarly: Double { AudioOutput.hdmiLatency }
 
     /// A reopened load has landed, or given up on it: on to the link's hold, which plays it.
     private func endLandingHold() {

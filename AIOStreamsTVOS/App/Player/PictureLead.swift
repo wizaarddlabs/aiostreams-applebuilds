@@ -1,7 +1,7 @@
 /**
  * How far the picture is ahead of the player's own time, in seconds of the video.
  *
- * Over HDMI, AVPlayer sends the video out early by what the TV and the receiver take, for it to be seen as its time
+ * Over HDMI, tvOS sends the video out early by what the TV and the receiver take, for it to be seen as its time
  * comes. The page's and the app's drawing isn't, so subtitles shown at the player's time came that much after the
  * picture: 45 to 95 ms, about 75 on average, over 13 cards filmed on a TV whose link reports 80.
  */
