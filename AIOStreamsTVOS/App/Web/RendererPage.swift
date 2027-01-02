@@ -8,7 +8,7 @@ enum RendererLog {
     /// Its last lines, for the app menu's report.
     static func tail(_ count: Int) -> [String] {
         guard let text = try? String(contentsOf: folder.appendingPathComponent("renderer.log"), encoding: .utf8) else { return [] }
-        return text.split(separator: "\n").suffix(count).map { String($0.prefix(200)) }
+        return text.split(separator: "\n").suffix(count).map { String($0.prefix(400)) }
     }
 }
 

@@ -1167,7 +1167,8 @@ final class AetherPlayer {
         let index = active ?? engine.activeSubtitleTrackIndex
         let external = index.map { $0 >= AetherEngine.externalSubtitleTrackIDBase } ?? false
         overlayOffset = external ? timeshiftOffset : 0
-        subtitles.setTime(seconds + overlayOffset)
+        let rate = subtitlesPlaying ? min(speed, Double(engine.maxSupportedRate)) : 0
+        subtitles.setTime(seconds + overlayOffset + engineLead.at(seconds, rate: rate, early: pictureEarly))
     }
 
     /// What the overlay's time is ahead of the engine's clock.
@@ -1175,7 +1176,18 @@ final class AetherPlayer {
 
     /// The overlay's time as AVPlayer has it this moment.
     private func overlayReading(playing: Bool) -> PictureClock.Reading? {
-        pictureClock.now(playing: playing).map { .init(seconds: $0.seconds + overlayOffset, rate: $0.rate) }
+        pictureClock.now(playing: playing).map {
+            let lead = exactLead.at($0.seconds, rate: $0.rate, early: pictureEarly)
+            return .init(seconds: $0.seconds + overlayOffset + lead, rate: $0.rate)
+        }
+    }
+
+    /// One for the engine's clock and one for the player's own, as the two start and stop at other moments.
+    private var engineLead = PictureLead(), exactLead = PictureLead()
+
+    /// How early the picture is sent out (`PictureLead`). Only AVPlayer's has been seen to be, not the software player's.
+    private var pictureEarly: Double {
+        engine.softwarePresentationTimebase == nil ? AudioOutput.hdmiLatency : 0
     }
 
     /// A reopened load has landed, or given up on it: on to the link's hold, which plays it.
@@ -3053,6 +3065,7 @@ final class AetherPlayer {
         lines.append("Audio shaping: \(engine.audioShapingState.rawValue)"
             + (settings.binaural && !binauralOutput.takesBinaural ? "; binaural off: \(binauralOutput.reason)" : ""))
         lines.append("Audio output: \(AudioOutput.routeSummary)")
+        lines.append("Subtitles: shown \(Int((pictureEarly * 1000).rounded())) ms early, as the picture is sent over HDMI")
         if !AudioOutput.primerEnabled {
             lines.append("Dolby primer: off (app menu)")
         } else if let prime = AudioOutput.lastPrime {

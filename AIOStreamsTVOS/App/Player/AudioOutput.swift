@@ -237,6 +237,7 @@ enum AudioOutput {
      * take more, which is what downmixed TrueHD with the setting off.
      */
     private static func widenNow() {
+        readHDMILatency()
         guard !leavesChannelsToEngine else { return }
         let session = AVAudioSession.sharedInstance()
         let most = session.maximumOutputNumberOfChannels
@@ -247,6 +248,38 @@ enum AudioOutput {
             NSLog("[audio] widened: %@", routeSummary)
         } catch {
             NSLog("[audio] widen: %@", error.localizedDescription)
+        }
+    }
+
+    // MARK: HDMI latency
+
+    private static let latencyLock = NSLock()
+    private static var latency = 0.0
+    /// More than any TV and receiver take.
+    private static let longestLatency = 0.5
+
+    /// What the TV and the receiver take, as the session reports it, for `PictureLead`. Kept from the last HDMI route
+    /// while the sound goes elsewhere: the picture stays on the TV, and a speaker's own latency isn't the TV's. 0 until
+    /// the first read.
+    static var hdmiLatency: Double {
+        latencyLock.lock()
+        defer { latencyLock.unlock() }
+        return latency
+    }
+
+    /// On `queue`, as the session can be slow to answer.
+    private static func readHDMILatency() {
+        guard routeIsHDMI else { return }
+        let read = AVAudioSession.sharedInstance().outputLatency
+        guard read.isFinite else { return }
+        let next = min(max(0, read), longestLatency)
+        latencyLock.lock()
+        let was = latency
+        latency = next
+        latencyLock.unlock()
+        guard abs(next - was) >= 0.001 else { return }
+        DispatchQueue.main.async {
+            EngineLogBook.note("[subtitles] HDMI latency \(Int((next * 1000).rounded())) ms, was \(Int((was * 1000).rounded()))")
         }
     }
 

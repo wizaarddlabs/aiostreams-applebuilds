@@ -536,6 +536,12 @@ When is the player's own time at that moment (`PictureClock.swift` in `Shared`),
 read again as the video begins to move, stops or changes speed, so the signs are on time from the first one. The
 engine's clock, which comes up to 0.1 s late, tells it only for a playlist AVPlayer plays itself.
 
+Every subtitle, the app's own included, is shown early by the latency the HDMI route reports (`PictureLead.swift`,
+`AudioOutput.hdmiLatency`). AVPlayer sends the video out that much early for what the TV and the receiver take, and the
+page and the app's drawing aren't, so subtitles came about 75 ms after the picture on a TV that reports 80, filmed at
+60 frames a second. On a pause they stay as they are. Not on the software player, whose picture hasn't been filmed yet,
+and not on iPhone and iPad, whose own screen has no such latency.
+
 The app's own is `App/Player/AssRenderer.swift` (from
 [swift-libass](https://github.com/mihai8804858/swift-libass)), as mpv drew them: the file's
 styles, positioning, animation, karaoke and drawings. Dialogue is drawn at the file's own
