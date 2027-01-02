@@ -532,9 +532,9 @@ with a number each, as many files number every line 0 and the renderer's libass 
 attached fonts as the track asks for them. The app's own libass, below, draws them where the page can't: before the page
 says it can, with the picture cropped or boxed, and in the app's own Casual and Cursive.
 
-When is AVPlayer's own time at that moment (`PictureClock.swift` in `Shared`), read again as the video begins to move,
-stops or changes speed, so the signs are on time from the first one. The engine's clock, which comes up to 0.1 s late,
-tells it on the software player and for a playlist AVPlayer plays itself.
+When is the player's own time at that moment (`PictureClock.swift` in `Shared`), AVPlayer's or the software player's,
+read again as the video begins to move, stops or changes speed, so the signs are on time from the first one. The
+engine's clock, which comes up to 0.1 s late, tells it only for a playlist AVPlayer plays itself.
 
 The app's own is `App/Player/AssRenderer.swift` (from
 [swift-libass](https://github.com/mihai8804858/swift-libass)), as mpv drew them: the file's

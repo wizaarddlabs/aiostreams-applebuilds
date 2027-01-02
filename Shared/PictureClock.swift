@@ -8,9 +8,10 @@ import CoreMedia
 import Foundation
 
 /**
- * Where the video is this moment, on the file's own time, as AVPlayer has it. The engine's clock is read about every
- * 0.1 s and comes a little late, by another amount each time, so subtitles that ran on from it were late too until
- * enough readings had told by how much. Nothing is made up for here: each reading is right.
+ * Where the video is this moment, on the file's own time, as the player that shows it has it: AVPlayer, or the engine's
+ * software one. The engine's clock is read every 0.1 s, 0.25 s on the software player, and comes a little late, by
+ * another amount each time, so subtitles that ran on from it were late too until enough readings had told by how much.
+ * Nothing is made up for here: each reading is right.
  */
 @MainActor
 final class PictureClock {
@@ -25,28 +26,36 @@ final class PictureClock {
     private weak var engine: AetherEngine?
     private var timebase: CMTimebase?
     private var observer: NSObjectProtocol?
-    /// Further from the engine's clock than it is ever late, the two aren't on the same time.
+    /// Further from the engine's clock than it is ever late at 1x, the two aren't on the same time.
     private static let furthest = 0.5
 
     init(engine: AetherEngine) {
         self.engine = engine
     }
 
-    /// nil where AVPlayer doesn't play the video, or its time can't be told from the file's: the engine's clock does
-    /// then. While it seeks, AVPlayer's time isn't the picture's.
+    /// nil where the player's time can't be told from the file's: the engine's clock does then. While it seeks, the
+    /// player's time isn't the picture's.
     func now(playing: Bool) -> Reading? {
-        guard let engine, playing || !engine.isSeeking, let item = engine.currentAVPlayerItem,
-              let timebase = item.timebase else { return nil }
+        guard let engine, playing || !engine.isSeeking else { return nil }
+        // The software player's runs on the file's own time, its sound and its picture both on it.
+        if let timebase = engine.softwarePresentationTimebase {
+            return reading(CMTimebaseGetTime(timebase).seconds, timebase)
+        }
+        guard let item = engine.currentAVPlayerItem, let timebase = item.timebase else { return nil }
         // Empty but where the engine hands the file to AVPlayer: a playlist AVPlayer plays itself has a lead of its own.
         let axis = engine.presentationAxisMap
         guard !axis.isEmpty else { return nil }
-        follow(timebase)
         let at = item.currentTime().seconds
         // As the engine's own clock: what can only be read straight through is on AVPlayer's time.
-        let source = engine.isSequentialOrigin ? at : axis.sourceSeconds(forItemSeconds: at)
-        guard let source, source.isFinite, abs(source - engine.clock.sourceTime) < Self.furthest else { return nil }
-        let rate = CMTimebaseGetEffectiveRate(timebase)
-        return Reading(seconds: source, rate: rate.isFinite ? max(0, rate) : 0)
+        return reading(engine.isSequentialOrigin ? at : axis.sourceSeconds(forItemSeconds: at), timebase)
+    }
+
+    private func reading(_ seconds: Double?, _ timebase: CMTimebase) -> Reading? {
+        follow(timebase)
+        let effective = CMTimebaseGetEffectiveRate(timebase), rate = effective.isFinite ? max(0, effective) : 0
+        guard let engine, let seconds, seconds.isFinite,
+              abs(seconds - engine.clock.sourceTime) < Self.furthest * max(1, rate) else { return nil }
+        return Reading(seconds: seconds, rate: rate)
     }
 
     private func follow(_ next: CMTimebase) {
