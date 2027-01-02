@@ -2055,7 +2055,9 @@ final class PlayerChannel {
 
     /// The overlay's time as AVPlayer has it this moment.
     private func overlayReading(playing: Bool) -> PictureClock.Reading? {
-        pictureClock.now(playing: playing).map { .init(seconds: $0.seconds + overlayOffset, rate: $0.rate) }
+        // Not as it closes, as the player is asked nothing then.
+        guard hasMedia else { return nil }
+        return pictureClock.now(playing: playing).map { .init(seconds: $0.seconds + overlayOffset, rate: $0.rate) }
     }
 
     /// Whether a video is upscaled, as the page's player settings last said (Anime upscaling for anime,

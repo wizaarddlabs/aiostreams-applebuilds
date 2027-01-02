@@ -62,10 +62,12 @@ final class PictureClock {
         guard next !== timebase else { return }
         timebase = next
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        // Handed on, not taken on the main queue: the player's own thread posts it and would wait for the main thread
+        // to have taken it, which waits for that thread as it closes the video. The app froze for good there.
         observer = NotificationCenter.default.addObserver(
-            forName: Notification.Name(kCMTimebaseNotification_EffectiveRateChanged as String), object: next, queue: .main
+            forName: Notification.Name(kCMTimebaseNotification_EffectiveRateChanged as String), object: next, queue: nil
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.changed() }
+            DispatchQueue.main.async { [weak self] in self?.changed() }
         }
     }
 }

@@ -1176,7 +1176,9 @@ final class AetherPlayer {
 
     /// The overlay's time as AVPlayer has it this moment.
     private func overlayReading(playing: Bool) -> PictureClock.Reading? {
-        pictureClock.now(playing: playing).map {
+        // Not as it closes, as the player is asked nothing then.
+        guard current != nil, !ended else { return nil }
+        return pictureClock.now(playing: playing).map {
             let lead = exactLead.at($0.seconds, rate: $0.rate, early: pictureEarly)
             return .init(seconds: $0.seconds + overlayOffset + lead, rate: $0.rate)
         }
