@@ -83,6 +83,8 @@ final class PlayerChannel {
     /// The page's Software player cache: where the engine's software player keeps the packets it has read
     /// ahead and played, read at the next load. Automatic is a disk store on iOS, as the engine's default is.
     private var softwarePacketCache: SoftwarePacketCacheStorage = .automatic
+    /// Whether the software player keeps the file's packets in memory, for the report.
+    private var openedInMemory = false
     /// The live channel playing was loaded with a rewind window (`liveRewindMinutes` wasn't 0).
     private var rewindsLive = false
     /// A live channel's rewind window, in whole seconds, as the page was last told (`liveRangeChanged`).
@@ -455,6 +457,7 @@ final class PlayerChannel {
                    self.engine.state == .playing || self.engine.state == .paused {
                     self.health.stalled(position: self.engine.currentTime + self.archiveOffset,
                                         softwareRoute: self.engine.videoRoute == .software,
+                                        inMemory: self.openedInMemory,
                                         producerSlow: VideoEngineLog.producerSlow(since: self.health.startedAt),
                                         objectAudio: self.engine.liveTelemetry?.objectAudio != nil)
                 }
@@ -1788,6 +1791,7 @@ final class PlayerChannel {
         if !hardwareDecoding { options.preferredDecodePath = .software }
         // The page's Software player cache: memory, disk, or the engine's own pick (disk on iOS).
         options.softwarePacketCacheStorage = softwarePacketCache
+        openedInMemory = softwarePacketCache == .memory
         // Upscaling, as on the Apple TV. A video goes by the page's Anime upscaling and Upscale other video
         // (`upscaling`, asked per title): anime through the engine's line-art scaler, anything else its
         // automatic route, the device's super resolution for SD and Lanczos-3 for 720p (iOS 26 and later;

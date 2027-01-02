@@ -87,6 +87,8 @@ final class AetherPlayer {
     private var health = PlaybackHealth()
     /// The source connection the file opened with, which a change in the menu leaves as it is.
     private var openedHeld = false
+    /// Whether the software player keeps the file's packets in memory, as the engine's own pick does on tvOS.
+    private var openedInMemory = true
     /// Whether the address about to load is a live playlist is being asked (`LiveHLS`).
     private var checkingLive = false
     /// The file is loading, or playing, again as live after AVPlayer gave up on it (`failed`), so it isn't again.
@@ -889,6 +891,7 @@ final class AetherPlayer {
         // whose writes measured stalling the demuxer during a fast download. Native playback keeps its segments on
         // disk either way. Read at each load.
         options.softwarePacketCacheStorage = settings.softwarePacketCache
+        openedInMemory = settings.softwarePacketCache != .disk
         return options
     }
 
@@ -2106,6 +2109,7 @@ final class AetherPlayer {
                    self.engine.state == .playing || self.engine.state == .paused {
                     self.health.stalled(position: self.engine.clock.currentTime,
                                         softwareRoute: self.engine.videoRoute == .software,
+                                        inMemory: self.openedInMemory,
                                         producerSlow: EngineLogBook.producerSlow(since: self.health.startedAt),
                                         objectAudio: self.engine.liveTelemetry?.objectAudio != nil)
                     if let stall = self.health.stallRecord.last {

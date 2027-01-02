@@ -260,7 +260,7 @@ picture falling behind. Those figures cover the last 30 s, so the report also li
 stalls with the figures as they stood when each began, where in the video it was, and a verdict from
 them: ran out of data (the source delivered less than the video plays at, or the buffer ran empty),
 the picture fell behind with the buffer full, the engine's reader restarted, or the software player,
-which keeps only 96 MB ahead. When the engine has said this video that its segment producer ran below
+which keeps only 96 MB ahead unless **Software player cache** is on disk. When the engine has said this video that its segment producer ran below
 real time at its lower priority (its `pump qos: … staying userInitiated for this session` line, AE#850;
 not the everyday `pump qos -> utility` changes, which mean it's far ahead), the verdict names the producer instead of the
 source, which it reads only as fast as it produces, and the report says so; on an Apple TV 4K (A15) a
@@ -1054,7 +1054,8 @@ draws (`withPageAss`), the Top Shelf's feed as it was, and the **Apple TV app** 
 - The engine's buffer is always sized as Automatic: it buffers 10 minutes ahead (about 6 GB of an
   80 Mbit/s remux), or as much as a quarter of the free space holds if that's less, so a remux
   rides out a slow stretch of the source. This applies only to video AVPlayer plays: the engine's
-  software player keeps a fixed 96 MB ahead and 128 MB behind in memory. Live TV keeps the
+  software player keeps a fixed 96 MB ahead and 128 MB behind in memory, or as much as this on disk, by the page's
+  **Software player cache**. Live TV keeps the
   engine's own live window.
 
 ## The remote

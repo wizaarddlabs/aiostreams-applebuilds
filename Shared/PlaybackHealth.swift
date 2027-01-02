@@ -96,14 +96,15 @@ struct PlaybackHealth {
     }
 
     /// `position` is where in the video it stalled, in seconds; `softwareRoute` is the engine's software
-    /// player, which keeps a fixed 96 MB ahead in memory, not Automatic's 10 minutes. `producerSlow` is the
+    /// player, which keeps a fixed 96 MB ahead where its packets are `inMemory` rather than on disk. `producerSlow` is the
     /// engine having said its segment producer ran below real time this video (AE#850), and
     /// `objectAudio` the Atmos or DTS:X objects being rendered (the page's Object audio switch).
-    mutating func stalled(position: Double?, softwareRoute: Bool, producerSlow: Bool, objectAudio: Bool) {
+    mutating func stalled(position: Double?, softwareRoute: Bool, inMemory: Bool, producerSlow: Bool, objectAudio: Bool) {
         stalls += 1
         let now = Date()
         lastStallAt = now
-        let (verdict, figures) = judge(softwareRoute: softwareRoute, producerSlow: producerSlow, objectAudio: objectAudio)
+        let (verdict, figures) = judge(
+            softwareRoute: softwareRoute, inMemory: inMemory, producerSlow: producerSlow, objectAudio: objectAudio)
         stallRecord.append(Stall(at: now, position: position, verdict: verdict, figures: figures))
         if stallRecord.count > Self.keptStalls { stallRecord.removeFirst(stallRecord.count - Self.keptStalls) }
     }
@@ -126,7 +127,9 @@ struct PlaybackHealth {
      * fast as it produces, so the source then looks slow too, and "ran out of data" would blame the
      * network for what the Apple TV's processor couldn't keep up with.
      */
-    private func judge(softwareRoute: Bool, producerSlow: Bool, objectAudio: Bool) -> (verdict: String, figures: String) {
+    private func judge(
+        softwareRoute: Bool, inMemory: Bool, producerSlow: Bool, objectAudio: Bool
+    ) -> (verdict: String, figures: String) {
         let covered = Int(span.rounded())
         let buffer = latest?.forwardBufferSeconds
         let video = latest?.instantBitrateMbps
@@ -147,8 +150,9 @@ struct PlaybackHealth {
             causes.append("the picture fell behind with \(Self.seconds(buffer)) buffered (\(dropped) frames dropped)")
         }
         if recentRestarts > 0 { causes.append("the engine's reader restarted \(recentRestarts)× in the last \(covered) s") }
-        if softwareRoute, !causes.isEmpty || buffer.map({ $0 < 15 }) == true {
-            causes.append("on the software player, which keeps only 96 MB ahead")
+        if softwareRoute, !causes.isEmpty || inMemory && buffer.map({ $0 < 15 }) == true {
+            causes.append("on the software player, "
+                + (inMemory ? "which keeps only 96 MB ahead in memory" : "with its cache on disk"))
         }
         if causes.isEmpty { causes.append("cause unclear from the figures") }
 
