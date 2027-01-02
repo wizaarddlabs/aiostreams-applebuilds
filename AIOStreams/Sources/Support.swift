@@ -223,7 +223,7 @@ enum AppInfo {
         return [
             "type": "licenses",
             "texts": [
-                "GNU Lesser General Public License, version 3, with AetherEngine's Apple Store exception: https://github.com/mickey2266/AetherEngine/blob/db62679baf6466a147b574cc747f5cdb57da1074/LICENSE",
+                "GNU Lesser General Public License, version 3, with AetherEngine's Apple Store exception: https://github.com/mickey2266/AetherEngine/blob/db520d4fd60856f7eab4fa7bce1934625b0db589/LICENSE",
                 "GNU Lesser General Public License, version 2.1: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
                 "MIT License: https://opensource.org/license/mit",
                 "BSD 2-Clause License: https://opensource.org/license/bsd-2-clause",

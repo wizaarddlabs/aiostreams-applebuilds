@@ -9,7 +9,9 @@ import PackageDescription
  * The commit is pins.env's, in the repository's root, which both apps share: change it there and run
  * scripts/pins.py, which writes it here, in the iOS packages and in both apps' licence links.
  *
- * The commit is on the app's fork's `native-subtitle-delay` (mickey2266/AetherEngine): upstream's release 8.1.0 merged
+ * The commit is on the app's fork's `native-subtitle-delay` (mickey2266/AetherEngine). It hands a start's and a seek's
+ * first subtitle lines over as they're read, where they waited up to 0.5 s for the next round, and no longer loses some
+ * of the lines that start together when a round falls between them. Before it (db62679b), upstream's release 8.1.0 merged
  * into the fork's commits. 8.1.0 fixes AirPlay to an Apple TV in SDR, of AV1, picked during a seek and where iOS doesn't
  * report the receiver (#1541 to #1547), replaces a connection too slow for the video (AE#1504, in place of the fork's own
  * check), plays 8K HEVC on the software player instead of the app being ended, and plays the base layer of Dolby
@@ -128,7 +130,7 @@ let package = Package(
         .library(name: "AetherHost", targets: ["AetherHost"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "db62679baf6466a147b574cc747f5cdb57da1074",
+        .package(url: "https://github.com/mickey2266/AetherEngine", revision: "db520d4fd60856f7eab4fa7bce1934625b0db589",
                  traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionFelCurves", "BitstreamMediaClock",
                           "DolbyVisionStillReshaping"]),
     ],
